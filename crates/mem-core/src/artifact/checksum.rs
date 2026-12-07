@@ -70,13 +70,11 @@ pub(super) fn is_executable(path: &Path) -> Result<bool> {
 #[cfg(test)]
 fn sha256_hex(input: &[u8]) -> String {
     let mut state = sha256_initial_state();
-    let mut chunks = input.chunks_exact(64);
-    for chunk in &mut chunks {
-        let block: &[u8; 64] = chunk.try_into().expect("SHA-256 block length");
+    let (blocks, tail) = input.as_chunks::<64>();
+    for block in blocks {
         compress_sha256(&mut state, block);
     }
-    finalize_sha256(&mut state, chunks.remainder(), input.len() as u64)
-        .expect("in-memory SHA-256 input length");
+    finalize_sha256(&mut state, tail, input.len() as u64).expect("in-memory SHA-256 input length");
     format_sha256(&state)
 }
 
@@ -107,8 +105,9 @@ fn finalize_sha256(state: &mut [u32; 8], tail: &[u8], total_bytes: u64) -> Resul
         padding.push(0);
     }
     padding.extend_from_slice(&bit_len.to_be_bytes());
-    for chunk in padding.chunks_exact(64) {
-        let block: &[u8; 64] = chunk.try_into().expect("SHA-256 padding block length");
+    let (blocks, remainder) = padding.as_chunks::<64>();
+    debug_assert!(remainder.is_empty(), "SHA-256 padding is block aligned");
+    for block in blocks {
         compress_sha256(state, block);
     }
     Ok(())
@@ -116,8 +115,8 @@ fn finalize_sha256(state: &mut [u32; 8], tail: &[u8], total_bytes: u64) -> Resul
 
 fn compress_sha256(state: &mut [u32; 8], chunk: &[u8; 64]) {
     let mut w = [0u32; 64];
-    for (index, word) in chunk.chunks_exact(4).take(16).enumerate() {
-        w[index] = u32::from_be_bytes([word[0], word[1], word[2], word[3]]);
+    for (index, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
+        w[index] = u32::from_be_bytes(*word);
     }
     for index in 16..64 {
         let s0 =
