@@ -10,7 +10,10 @@ targets = [
 ]
 
 [advisories]
-ignore = []
+ignore = [
+  # Keep in step with .cargo/audit.toml, which cargo-audit reads.
+  { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml, under serde_yaml_ng, is unmaintained with no known vulnerability; replacing the workflow YAML parser needs its own compatibility pass (docs/development.md, YAML dependency)" },
+]
 
 [licenses]
 confidence-threshold = 0.8

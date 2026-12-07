@@ -141,7 +141,13 @@ Ordinary query is no-touch and lock-free. `--touch` writes access telemetry;
 ### YAML dependency
 
 The workspace aliases the maintained `serde_yaml_ng` fork as `serde_yaml` in
-`Cargo.toml`.
+`Cargo.toml`. It still depends on `unsafe-libyaml`, which RustSec lists as
+unmaintained (RUSTSEC-2024-0449, informational, no known vulnerability).
+`deny.toml` and `.cargo/audit.toml` ignore that advisory with the reason; change
+both together. Replacing the parser, for example with `serde-saphyr`, needs its
+own compatibility pass over workflow YAML. Even then `Cargo.lock` keeps
+`serde_yaml_ng` through Lindera's optional `lindera-analysis`, which mnemark
+does not build, so `cargo audit` reports the advisory until Lindera drops it.
 
 ### Index state and schema version
 

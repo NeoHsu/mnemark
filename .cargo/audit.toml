@@ -1,0 +1,6 @@
+# cargo-audit reads this file; cargo-deny reads deny.toml. Keep their ignores in step.
+[advisories]
+# RUSTSEC-2024-0449: unsafe-libyaml, under serde_yaml_ng, is unmaintained with no
+# known vulnerability. Replacing the workflow YAML parser needs its own
+# compatibility pass; see "YAML dependency" in docs/development.md.
+ignore = ["RUSTSEC-2024-0449"]
