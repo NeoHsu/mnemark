@@ -83,6 +83,9 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
     strategy:
       fail-fast: false
       matrix:
@@ -101,10 +104,12 @@ jobs:
           python-version: "3.12.10"
 
       - name: Install Rust 1.97.1
-        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master
-        with:
-          toolchain: 1.97.1
-          components: rustfmt, clippy
+        shell: bash
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal --no-self-update \
+            --component rustfmt --component clippy
+          rustup default 1.97.1
+          rustc --version --verbose
 
       - name: Verify release metadata, tag, and clean checkout
         if: runner.os == 'Linux'
@@ -274,6 +279,8 @@ jobs:
       BUILD_MANIFEST_NAME: target/distrib/${{ join(matrix.targets, '-') }}-dist-manifest.json
       DIST_TAG_FLAG: ${{ needs.plan.outputs.tag-flag }}
       MATRIX_DIST_ARGS: ${{ matrix.dist_args }}
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
     permissions:
       attestations: write
       contents: read
@@ -288,9 +295,11 @@ jobs:
           submodules: recursive
 
       - name: Install Rust 1.97.1
-        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master
-        with:
-          toolchain: 1.97.1
+        shell: bash
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal --no-self-update
+          rustup default 1.97.1
+          rustc --version --verbose
 
       - name: Install dist
         uses: taiki-e/install-action@c44f6b046f1c29ae5918b1e0bfdbb2f1813836fd # v2.84.1

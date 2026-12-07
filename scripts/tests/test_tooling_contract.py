@@ -87,8 +87,9 @@ class ToolingContractTests(unittest.TestCase):
             rust_version,
         )
         self.assertIn(f'["stable","{rust_version}"]', self.ci)
-        self.assertIn(f"toolchain: {rust_version}", self.ci)
-        self.assertGreaterEqual(self.release.count(f"toolchain: {rust_version}"), 2)
+        install = f"rustup toolchain install {rust_version} "
+        self.assertIn(install, self.ci)
+        self.assertGreaterEqual(self.release.count(install), 2)
 
     def test_ci_cancels_obsolete_runs_and_bounds_jobs(self) -> None:
         self.assertIn("concurrency:", self.ci)
@@ -97,18 +98,20 @@ class ToolingContractTests(unittest.TestCase):
         self.assertIn("workflow-security:", self.ci)
         self.assertIn('echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"', self.ci)
 
-    def test_install_action_pins_have_exact_version_comments(self) -> None:
+    def test_action_pins_have_exact_version_comments(self) -> None:
+        # `# master` or `# v2` stops naming the pinned commit once upstream moves,
+        # which fails zizmor's online ref-version-mismatch audit on unchanged code.
         for name, workflow in (("CI", self.ci), ("Release", self.release)):
-            install_lines = [
+            uses_lines = [
                 line.strip()
                 for line in workflow.splitlines()
-                if "uses: taiki-e/install-action@" in line
+                if line.strip().startswith(("uses:", "- uses:"))
             ]
-            self.assertTrue(install_lines, name)
-            for line in install_lines:
+            self.assertTrue(uses_lines, name)
+            for line in uses_lines:
                 self.assertRegex(
                     line,
-                    r"^(?:- )?uses: taiki-e/install-action@[0-9a-f]{40} # v\d+\.\d+\.\d+$",
+                    r"^(?:- )?uses: [\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$",
                     name,
                 )
 
