@@ -117,6 +117,7 @@ class ToolingContractTests(unittest.TestCase):
 
     def test_local_gate_keeps_security_and_msrv_checks(self) -> None:
         commands = self.config["tasks"]["check:pr"]["run"]
+        rust_version = self.config["tools"]["rust"]["version"]
         for command in (
             "cargo machete",
             "python3 scripts/check-secrets.py",
@@ -124,7 +125,7 @@ class ToolingContractTests(unittest.TestCase):
             "ruff format --check scripts",
             "cargo nextest run --workspace --locked --status-level all",
             "cargo test --doc --workspace --locked",
-            "cargo +1.97.1 check --workspace --all-targets --locked",
+            f"cargo +{rust_version} check --workspace --all-targets --locked",
             "cargo deny check",
             "cargo audit --deny warnings",
             "scripts/check-workflows.sh",

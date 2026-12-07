@@ -13,7 +13,7 @@ zizmor = "1.29.0"
 "cargo:cargo-nextest" = "0.9.4"
 
 [tools.rust]
-version = "1.97.1"
+version = "1.100.1"
 profile = "default"
 components = ["rust-analyzer", "rust-src", "llvm-tools-preview"]
 
@@ -57,7 +57,7 @@ run = "python3 scripts/check-binary-size.py"
 
 [tasks.msrv]
 description = "Check all targets with the minimum supported Rust toolchain"
-run = "cargo +1.97.1 check --workspace --all-targets --locked"
+run = "cargo +1.100.1 check --workspace --all-targets --locked"
 
 [tasks."security:secrets"]
 description = "Scan Git history and current non-ignored sources for secrets"
@@ -153,7 +153,7 @@ run = [
   "cargo nextest run --workspace --locked --status-level all",
   "cargo test --doc --workspace --locked",
   "python3 -m unittest discover -s scripts/tests -p 'test_*.py'",
-  "cargo +1.97.1 check --workspace --all-targets --locked",
+  "cargo +1.100.1 check --workspace --all-targets --locked",
   "cargo deny check",
   "cargo audit --deny warnings",
   "python3 scripts/check-dependency-policy.py",

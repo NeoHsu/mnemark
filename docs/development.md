@@ -56,8 +56,8 @@ release overrides do not bypass it.
 The source-controlled workflows are configured to run:
 
 - stable Linux checks with sccache and nextest;
-- Rust 1.97.1 MSRV verification;
-- Rust 1.97.1 Linux/macOS/Windows native release verification;
+- Rust 1.100.1 MSRV verification;
+- Rust 1.100.1 Linux/macOS/Windows native release verification;
 - an 86% line-coverage floor with retained LCOV;
 - release build, binary-size, smoke, recovery, retrieval, and bounded benchmark
   checks;

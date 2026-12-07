@@ -7,8 +7,7 @@ version = "0.10.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/NeoHsu/mnemark"
-homepage = "https://github.com/NeoHsu/mnemark"
-rust-version = "1.97.1"
+rust-version = "1.100.1"
 
 [workspace.dependencies]
 anyhow = "1.0.102"

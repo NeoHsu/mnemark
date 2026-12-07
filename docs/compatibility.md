@@ -7,7 +7,7 @@ the exact `v0.10.1` commit after its artifact workflow succeeds.
 | Surface | Version 0.10 contract |
 | --- | --- |
 | Deployment model | One operating-system user per active local/private store |
-| Rust MSRV | 1.97.1 |
+| Rust MSRV | 1.100.1 |
 | Source-build C toolchain | Platform-native Clang/GCC/MSVC; Zig is not required |
 | Release targets | macOS arm64/x86_64, Linux arm64/x86_64, Windows x86_64 |
 | Store | SQLite schema v5; explicit backup-first migration |

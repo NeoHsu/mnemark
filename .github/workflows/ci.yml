@@ -25,9 +25,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pull requests already run Rust 1.97.1 on Linux, macOS, and Windows in
+        # Pull requests already run Rust 1.100.1 on Linux, macOS, and Windows in
         # release.yml. Keep direct main pushes independently covered here.
-        rust: ${{ fromJSON(github.event_name == 'pull_request' && '["stable"]' || '["stable","1.97.1"]') }}
+        rust: ${{ fromJSON(github.event_name == 'pull_request' && '["stable"]' || '["stable","1.100.1"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -201,11 +201,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Rust 1.97.1
+      - name: Install Rust 1.100.1
         run: |
-          rustup toolchain install 1.97.1 --profile minimal --no-self-update \
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update \
             --component llvm-tools-preview
-          rustup default 1.97.1
+          rustup default 1.100.1
           rustc --version --verbose
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: taiki-e/install-action@c44f6b046f1c29ae5918b1e0bfdbb2f1813836fd # v2.84.1

@@ -103,12 +103,12 @@ jobs:
         with:
           python-version: "3.12.10"
 
-      - name: Install Rust 1.97.1
+      - name: Install Rust 1.100.1
         shell: bash
         run: |
-          rustup toolchain install 1.97.1 --profile minimal --no-self-update \
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update \
             --component rustfmt --component clippy
-          rustup default 1.97.1
+          rustup default 1.100.1
           rustc --version --verbose
 
       - name: Verify release metadata, tag, and clean checkout
@@ -294,11 +294,11 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-      - name: Install Rust 1.97.1
+      - name: Install Rust 1.100.1
         shell: bash
         run: |
-          rustup toolchain install 1.97.1 --profile minimal --no-self-update
-          rustup default 1.97.1
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update
+          rustup default 1.100.1
           rustc --version --verbose
 
       - name: Install dist
