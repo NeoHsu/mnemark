@@ -79,7 +79,12 @@ scripts/smoke-release.sh
 
 `build-release.sh` ignores only inherited `CC="zig cc"`, `CXX="zig c++"`, or
 `AR="zig ar"` on native macOS. It verifies the pinned CC-CEDICT input after
-Cargo completes. The recovery smoke validates bundle restore, durable
+Cargo completes: `.cargo/config.toml` sets
+`LINDERA_BUILD_DICTIONARY_FROM_SOURCE` so Lindera builds the dictionary from its
+source archive instead of fetching a prebuilt one, and
+`scripts/check-cjk-dictionary.py` checks that archive's SHA-256. When a Lindera
+upgrade changes the archive, match the name and hash to `lindera-cc-cedict`'s
+`build.rs`. The recovery smoke validates bundle restore, durable
 memory/workflow/artifact/graph state, corruption rejection, migration preview,
 and a network-free local sync checkpoint.
 

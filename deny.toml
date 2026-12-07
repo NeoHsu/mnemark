@@ -30,6 +30,11 @@ allow = [
   "Unlicense",
   "Zlib",
 ]
+exceptions = [
+  # Mozilla CA root data used only by Lindera's build-time dictionary download;
+  # it is not linked into the distributed binary.
+  { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+]
 
 [bans]
 multiple-versions = "warn"

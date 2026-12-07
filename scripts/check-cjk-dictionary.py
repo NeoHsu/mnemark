@@ -8,8 +8,8 @@ import hashlib
 import pathlib
 import sys
 
-ARCHIVE_NAME = "CC-CEDICT-MeCab-0.1.0-20200409.tar.gz"
-EXPECTED_SHA256 = "ed3cf9e3ec8a80647f0ec783dc09dad43b8ccad2e994f5eab6ff13a41d0916c8"
+ARCHIVE_NAME = "CC-CEDICT-MeCab-0.1.0-20261021.tar.gz"
+EXPECTED_SHA256 = "82ba796fc97b66cae97957855a583fded076f9cdbe0ad0c997f8293fe1bd7a7f"
 
 
 def sha256(path: pathlib.Path) -> str:

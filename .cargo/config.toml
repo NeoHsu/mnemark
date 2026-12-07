@@ -8,3 +8,7 @@ AR_aarch64_apple_darwin = "ar"
 CC_x86_64_apple_darwin = "cc"
 CXX_x86_64_apple_darwin = "c++"
 AR_x86_64_apple_darwin = "ar"
+# Lindera 7 otherwise embeds a prebuilt dictionary from its GitHub releases and
+# keeps no source archive. Build CC-CEDICT from the SHA-256-pinned source archive
+# so scripts/check-cjk-dictionary.py can verify the exact embedded build input.
+LINDERA_BUILD_DICTIONARY_FROM_SOURCE = "1"

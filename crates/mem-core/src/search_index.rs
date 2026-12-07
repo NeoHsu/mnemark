@@ -20,7 +20,7 @@ use crate::error;
 use crate::index::{SearchFilters, SearchLifecycle};
 use crate::search_tokenizer;
 
-pub(crate) const INDEX_SCHEMA_VERSION: i64 = 4;
+pub(crate) const INDEX_SCHEMA_VERSION: i64 = 5;
 const INDEX_VERSION_MARKER: &str = ".mnemark-index-version";
 
 // Tantivy requires at least 15 MB. Interleaved 10k import measurements showed
