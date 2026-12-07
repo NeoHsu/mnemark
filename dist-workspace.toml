@@ -19,3 +19,7 @@ install-path = "CARGO_HOME"
 github-attestations = true
 cargo-cyclonedx = true
 allow-dirty = ["ci"]
+
+[dist.github-custom-runners]
+# dist 0.31.0 still defaults Apple Silicon builds to the retired macos-14 image.
+aarch64-apple-darwin = "macos-15"
