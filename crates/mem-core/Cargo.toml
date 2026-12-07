@@ -20,8 +20,8 @@ cjk = ["lindera/embed-cc-cedict"]
 
 [dependencies]
 anyhow.workspace = true
-chrono.workspace = true
 fs2.workspace = true
+jiff.workspace = true
 lindera.workspace = true
 regex.workspace = true
 rusqlite.workspace = true

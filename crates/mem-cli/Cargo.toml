@@ -29,7 +29,6 @@ path = "tests/doc_drift.rs"
 
 [dependencies]
 anyhow.workspace = true
-chrono.workspace = true
 clap.workspace = true
 flate2 = "1.1.9"
 mem-core = { path = "../mem-core", version = "=0.10.1", features = ["cjk"] }

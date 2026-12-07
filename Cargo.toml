@@ -12,12 +12,12 @@ rust-version = "1.97.1"
 
 [workspace.dependencies]
 anyhow = "1.0.102"
-chrono = { version = "0.4.45", features = ["serde"] }
 clap = { version = "4.6.1", features = ["derive", "env"] }
 fs2 = "0.4.3"
+jiff = { version = "1.1.0", default-features = false, features = ["std"] }
 lindera = { version = "7.3.0", default-features = false }
 regex = "1.12.3"
-rusqlite = { version = "0.43.0", features = ["bundled", "chrono", "backup"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 # serde_yaml_ng is the actively maintained fork of the unmaintained serde_yaml crate.

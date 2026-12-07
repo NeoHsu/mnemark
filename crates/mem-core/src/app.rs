@@ -4,7 +4,6 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::Utc;
 use fs2::FileExt;
 use rusqlite::{Connection, OpenFlags};
 use uuid::Uuid;
@@ -189,7 +188,7 @@ impl App {
             }
         }
 
-        let stamp = Utc::now().format("%Y%m%dT%H%M%SZ");
+        let stamp = jiff::Timestamp::now().strftime("%Y%m%dT%H%M%SZ");
         let backup = self.root.join(format!(
             "memory.db.backup-{stamp}-{}",
             Uuid::new_v4().simple()

@@ -3,7 +3,6 @@ use std::ops::Bound;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use chrono::Utc;
 use tantivy::collector::TopDocs;
 use tantivy::query::{
     AllQuery, BooleanQuery, BoostQuery, FuzzyTermQuery, Occur, Query, QueryParser, RangeQuery,
@@ -222,7 +221,7 @@ pub fn search_hits(
         )) as Box<dyn Query>),
         SearchLifecycle::IncludeSuperseded => None,
     };
-    let now = Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     let expiration_clause = match filters.lifecycle {
         SearchLifecycle::Expired => Box::new(RangeQuery::new(
             Bound::Unbounded,

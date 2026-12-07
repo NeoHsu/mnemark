@@ -311,16 +311,10 @@ fn deterministic_retrieval_scores(
 }
 
 fn recency_score(timestamp: &str) -> f64 {
-    let parsed = chrono::DateTime::parse_from_rfc3339(timestamp)
-        .map(|value| value.with_timezone(&Utc))
-        .or_else(|_| {
-            chrono::NaiveDateTime::parse_from_str(timestamp, "%Y-%m-%d %H:%M:%S")
-                .map(|value| value.and_utc())
-        });
-    let Ok(updated_at) = parsed else {
+    let Some(age_seconds) = seconds_since(timestamp) else {
         return 0.0;
     };
-    let age_days = (Utc::now() - updated_at).num_seconds().max(0) as f64 / 86_400.0;
+    let age_days = age_seconds.max(0) as f64 / 86_400.0;
     1.0 / (1.0 + age_days / 30.0)
 }
 

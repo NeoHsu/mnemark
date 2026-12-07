@@ -3,7 +3,7 @@ use super::super::*;
 pub(crate) fn cmd_gc(app: &App, args: GcArgs) -> Result<()> {
     app.require_schema()?;
     let conn = app.conn()?;
-    let cutoff = (Utc::now() - Duration::days(args.days)).to_rfc3339();
+    let cutoff = rfc3339_days_ago(args.days)?;
     let changed = with_transaction(&conn, |conn| {
         let gc_memories = gc_candidate_memories(conn, &cutoff)?;
         for memory in &gc_memories {

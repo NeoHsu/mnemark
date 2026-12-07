@@ -1,12 +1,11 @@
 use anyhow::{Context, Result};
-use chrono::DateTime;
 use rusqlite::Connection;
 
 use crate::app::App;
 use crate::db::{self, Memory, all_memories, memories_by_ids, memory_by_id};
 use crate::error;
 use crate::search_index::{self, IndexedMemory};
-use crate::util::parse_string_array;
+use crate::util::{parse_string_array, rfc3339_unix_seconds};
 
 const INDEX_UPSERT_CHUNK: usize = 500;
 
@@ -229,9 +228,7 @@ pub fn search_hits(
 fn indexed_memory(memory: &Memory) -> IndexedMemory {
     let expires_at = match memory.expires_at.as_deref() {
         None => i64::MAX,
-        Some(value) => DateTime::parse_from_rfc3339(value)
-            .map(|timestamp| timestamp.timestamp())
-            .unwrap_or(i64::MIN),
+        Some(value) => rfc3339_unix_seconds(value).unwrap_or(i64::MIN),
     };
     IndexedMemory {
         id: memory.id.clone(),
