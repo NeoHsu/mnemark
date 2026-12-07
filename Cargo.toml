@@ -17,13 +17,13 @@ clap = { version = "4.6.1", features = ["derive", "env"] }
 fs2 = "0.4.3"
 lindera = { version = "4.0.1", default-features = false }
 regex = "1.12.3"
-rusqlite = { version = "0.40.0", features = ["bundled", "chrono", "backup"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "chrono", "backup"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 # serde_yaml_ng is the actively maintained fork of the unmaintained serde_yaml crate.
 # We alias it as `serde_yaml` so code using `serde_yaml::` imports works without changes.
 serde_yaml = { package = "serde_yaml_ng", version = "0.10" }
-tantivy = "0.26.1"
+tantivy = "0.27.0"
 tempfile = "3.27.0"
 toml = "1.1.2"
 uuid = { version = "1.23.2", features = ["v4"] }

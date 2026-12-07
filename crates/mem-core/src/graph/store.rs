@@ -65,11 +65,7 @@ fn count_edges_by_status(conn: &Connection, status: &str) -> Result<usize> {
 
 pub(super) fn query_json_rows_local(conn: &Connection, sql: &str) -> Result<Vec<Value>> {
     let mut stmt = conn.prepare(sql)?;
-    let column_names = stmt
-        .column_names()
-        .iter()
-        .map(|name| (*name).to_string())
-        .collect::<Vec<_>>();
+    let column_names = stmt.column_names().map(str::to_string).collect::<Vec<_>>();
     let rows = stmt.query_map([], |row| {
         let mut object = serde_json::Map::new();
         for (index, name) in column_names.iter().enumerate() {
