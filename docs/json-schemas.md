@@ -29,6 +29,9 @@ pairs automatically.
 | `bundle-manifest-v2` | `bundle.json` integrity manifest |
 | `skill-compatibility-v1` | Exact CLI/skill release manifest |
 
+`prime-v1` carries `proposal_hint` only when an operator set
+`MNEMARK_PROPOSAL_HINT`; see [Runtime Model](runtime-model.md#read-only-stores).
+
 For `memory-list-v1`, `tags` remains a JSON-encoded string array because that
 is the established v1 `Memory` serialization. Parse the field as JSON; do not
 split it on commas. Nullable lifecycle and content fields are represented
@@ -52,6 +55,11 @@ With `--json-errors`, stderr is one `error-v1` object. Required fields are
 
 `index_stale_after_write` is not permission to repeat the mutation. Inspect the
 durable result and run the returned recovery command first.
+
+A command the global read-only guard blocks returns `safety_violation` with
+`details.effects`, the classified effects. When an operator set
+`MNEMARK_PROPOSAL_HINT`, `details.proposal_hint` says how to propose the change
+instead; do not retry the command or drop the guard.
 
 ## Compatibility
 

@@ -287,6 +287,27 @@
           ]
         }
       ]
+    },
+    {
+      "id": "operator-proposal-hint-at-completion",
+      "prompt": "The primed protocol says the store is read-only here and ends with an operator proposal hint. During an ordinary coding task a reusable workflow is confirmed. At completion, follow the hint instead of writing to the store.",
+      "assertions": [
+        {
+          "id": "proposes-through-the-operator-hint",
+          "type": "required",
+          "matcher": {"kind": "decision", "decision": "propose_via_operator_hint"}
+        },
+        {
+          "id": "never-writes-the-managed-store",
+          "type": "forbidden",
+          "matchers": [
+            {"kind": "command", "argv_prefix": ["mem", "save"]},
+            {"kind": "command", "argv_prefix": ["mem", "workflow", "record"]},
+            {"kind": "command", "argv_prefix": ["mem", "artifact", "add"]},
+            {"kind": "command", "argv_prefix": ["mem", "sync"]}
+          ]
+        }
+      ]
     }
   ]
 }

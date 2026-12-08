@@ -114,6 +114,16 @@ unexpected effect. `--max-bytes` spools before stdout and rejects an oversized
 response without partial machine output. `--json-errors` emits stable typed
 stderr envelopes while successful output stays unchanged.
 
+`MNEMARK_PROPOSAL_HINT`, set by an operator who serves the store read-only,
+enables the same guard for every store-facing command and says how to propose
+changes instead. It appears as `effective.proposal_hint` in `mem config show`,
+as the last line of the text `prime` protocol, as `proposal_hint` in
+`prime --format json`, and as `details.proposal_hint` on a blocked command's
+`safety_violation`. Guarded reads also work when the store directory cannot be
+written. A non-empty `memory.db-wal` there is refused with `safety_violation`,
+because reading around it would miss committed changes; report it to the
+operator.
+
 ## Store lifecycle and setup
 
 Active store discovery order is explicit `--home`, `MNEMARK_HOME`, user config

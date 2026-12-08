@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::read_only::ReadOnlyPolicy;
 use mem_core::config::user_config_path;
 
 pub(crate) fn cmd_context(args: ContextArgs) -> Result<()> {
@@ -11,7 +12,7 @@ pub(crate) fn cmd_context(args: ContextArgs) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn cmd_config(app: &App, command: ConfigCommand) -> Result<()> {
+pub(crate) fn cmd_config(app: &App, command: ConfigCommand, policy: &ReadOnlyPolicy) -> Result<()> {
     match command {
         ConfigCommand::Show => {
             print_json_pretty(&json!({
@@ -25,6 +26,7 @@ pub(crate) fn cmd_config(app: &App, command: ConfigCommand) -> Result<()> {
                 "store_config_exists": app.root.join("config.toml").exists(),
                 "env": {
                     "MNEMARK_HOME": std::env::var("MNEMARK_HOME").ok(),
+                    "MNEMARK_READ_ONLY": std::env::var("MNEMARK_READ_ONLY").ok(),
                     "XDG_CONFIG_HOME": std::env::var("XDG_CONFIG_HOME").ok()
                 },
                 "effective": {
@@ -35,7 +37,9 @@ pub(crate) fn cmd_config(app: &App, command: ConfigCommand) -> Result<()> {
                     "query_candidate_limit": app.config.query_candidate_limit(),
                     "workflow_default_scope": app.config.workflow_default_scope(),
                     "workflow_default_limit": app.config.workflow_default_limit().unwrap_or(DEFAULT_LIMIT),
-                    "budget_per_scope_max": app.config.per_scope_max()
+                    "budget_per_scope_max": app.config.per_scope_max(),
+                    "read_only": policy.enforced,
+                    "proposal_hint": policy.proposal_hint
                 },
                 "config": app.config
             }))?;

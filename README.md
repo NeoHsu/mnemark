@@ -224,8 +224,9 @@ mem --read-only query "release notes"
 - `mem operation list|inspect` returns stable leaf operation IDs and exact
   store/file/network effects.
 - `--read-only` or `MNEMARK_READ_ONLY=true` enforces the parsed effect decision.
-  Reads also work on a store directory that cannot be written
-  ([Runtime Model](docs/runtime-model.md#read-only-stores)).
+  Reads also work on a store directory that cannot be written; an operator who
+  serves one can set `MNEMARK_PROPOSAL_HINT` to tell agents how to propose
+  changes ([Runtime Model](docs/runtime-model.md#read-only-stores)).
 - `--max-bytes` or `MNEMARK_MAX_BYTES` rejects oversized stdout before partial
   publication.
 - `--json-errors` emits versioned typed error envelopes.

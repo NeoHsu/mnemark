@@ -8,15 +8,17 @@ mod args;
 mod cli_error;
 mod command_effect;
 mod commands;
+mod read_only;
 
 use args::*;
-use cli_error::StructuredCommandError;
+use cli_error::{StructuredCommandError, read_only_violation_error};
 use command_effect::{CommandEffect, StoreAccess};
 use commands::*;
 use mem_core::app::{App, with_lock, with_shared_lock};
 use mem_core::error::MnemarkError;
 use mem_core::index as memory_index;
 use mem_core::util::strip_secrets;
+use read_only::ReadOnlyPolicy;
 
 fn main() -> ExitCode {
     let wants_json_errors = std::env::args_os().any(|arg| arg == "--json-errors");
@@ -103,16 +105,7 @@ fn safe_error_message(message: String) -> String {
 fn terminal_safe(value: &str) -> String {
     let mut output = String::with_capacity(value.len());
     for character in value.chars() {
-        if character.is_control()
-            || matches!(
-                character,
-                '\u{061c}'
-                    | '\u{200e}'
-                    | '\u{200f}'
-                    | '\u{202a}'..='\u{202e}'
-                    | '\u{2066}'..='\u{2069}'
-            )
-        {
+        if is_terminal_unsafe(character) {
             output.extend(character.escape_default());
         } else {
             output.push(character);
@@ -121,9 +114,23 @@ fn terminal_safe(value: &str) -> String {
     output
 }
 
+/// Control characters, and the bidirectional formatting characters that can
+/// reorder or hide text on a terminal.
+fn is_terminal_unsafe(character: char) -> bool {
+    character.is_control()
+        || matches!(
+            character,
+            '\u{061c}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+        )
+}
+
 fn run(cli: Cli) -> Result<()> {
     configure_output_limit(cli.max_bytes)?;
-    let read_only = cli.read_only;
+    let read_only_flag = cli.read_only;
 
     // Contract, schema, and operation introspection remain available even when
     // user/store configuration is missing or malformed.
@@ -134,26 +141,30 @@ fn run(cli: Cli) -> Result<()> {
         command => command,
     };
 
+    // An operator's proposal hint makes the guard mandatory for every
+    // store-facing command.
+    let policy = ReadOnlyPolicy::resolve(read_only_flag)?;
+
     // Every store-facing command uses explicit/runtime discovery. A source
     // checkout is never selected implicitly; development stores must use
     // --home or MNEMARK_HOME.
     let app = App::discover_runtime_with_home(cli.home.as_deref())?;
     let effect = CommandEffect::classify(&command, app.db_path.exists());
-    if read_only && effect.mutates() {
-        return Err(mem_core::error::safety_violation(format!(
-            "command is blocked by --read-only; classified effects: {}",
-            serde_json::to_string(&effect)?
-        )));
+    if policy.enforced && effect.mutates() {
+        return Err(read_only_violation_error(
+            &effect,
+            policy.proposal_hint.as_deref(),
+        )?);
     }
 
     match effect.store_access {
-        StoreAccess::ExclusiveLock => with_lock(&app, || dispatch(&app, command)),
-        StoreAccess::SharedLock => with_shared_lock(&app, || dispatch(&app, command)),
-        StoreAccess::None | StoreAccess::ReadOnly => dispatch(&app, command),
+        StoreAccess::ExclusiveLock => with_lock(&app, || dispatch(&app, command, &policy)),
+        StoreAccess::SharedLock => with_shared_lock(&app, || dispatch(&app, command, &policy)),
+        StoreAccess::None | StoreAccess::ReadOnly => dispatch(&app, command, &policy),
     }
 }
 
-fn dispatch(app: &App, command: Command) -> Result<()> {
+fn dispatch(app: &App, command: Command, policy: &ReadOnlyPolicy) -> Result<()> {
     match command {
         Command::Init => {
             app.init()?;
@@ -162,7 +173,7 @@ fn dispatch(app: &App, command: Command) -> Result<()> {
         Command::Migrate(args) => cmd_migrate(app, args)?,
         Command::Save(args) => cmd_save(app, args)?,
         Command::Query(args) => cmd_query(app, args)?,
-        Command::Prime(args) => cmd_prime(app, args)?,
+        Command::Prime(args) => cmd_prime(app, args, policy.proposal_hint.as_deref())?,
         Command::Doctor(args) => cmd_doctor(app, args)?,
         Command::Sync(args) => cmd_sync(app, args)?,
         Command::Update(args) => cmd_update(app, args)?,
@@ -174,7 +185,7 @@ fn dispatch(app: &App, command: Command) -> Result<()> {
             print_json(&json!({"status": "reindexed"}))?;
         }
         Command::Context(args) => cmd_context(args)?,
-        Command::Config { command } => cmd_config(app, command)?,
+        Command::Config { command } => cmd_config(app, command, policy)?,
         Command::Contract(_) | Command::Schema { .. } | Command::Operation { .. } => {
             unreachable!("store-independent discovery handled before store discovery")
         }

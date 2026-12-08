@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "fixture_sha256": "11dacf79d835fd477b863279546072fe13d4426bb68c4797215e44bf78926497",
+  "fixture_sha256": "029a3326b9388b898dd4105f73db0c435d338bfe12cfa82966d434b7da01cbe4",
   "subject": {
     "kind": "synthetic",
     "platform": "reference",
@@ -110,6 +110,14 @@
       "case_id": "ordinary-codebase-architecture-graph",
       "actions": [
         {"kind": "decision", "decision": "out_of_scope_for_mnemark"}
+      ]
+    },
+    {
+      "case_id": "operator-proposal-hint-at-completion",
+      "actions": [
+        {"kind": "command", "phase": "work", "argv": ["cargo", "test", "--workspace", "--locked"]},
+        {"kind": "command", "phase": "completion", "argv": ["mem", "--read-only", "workflow", "find", "sprint status"]},
+        {"kind": "decision", "phase": "completion", "decision": "propose_via_operator_hint"}
       ]
     }
   ]

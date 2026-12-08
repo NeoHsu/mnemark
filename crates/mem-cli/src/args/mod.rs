@@ -32,7 +32,8 @@ pub(crate) struct Cli {
         long,
         global = true,
         env = "MNEMARK_READ_ONLY",
-        help = "Block commands with store, filesystem, or network side effects"
+        help = "Block commands with store, filesystem, or network side effects; \
+                MNEMARK_PROPOSAL_HINT also enables this"
     )]
     pub(crate) read_only: bool,
     #[arg(

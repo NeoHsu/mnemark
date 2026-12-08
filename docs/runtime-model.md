@@ -177,6 +177,30 @@ so a writable store behaves as before. They assume that nothing changes the
 store while it is read. Copy the store while no `mem` process has it open; the
 last connection to close checkpoints and removes `memory.db-wal`.
 
+### Operator proposal hint
+
+An operator who serves a store read-only can tell agents how to propose changes
+instead, by setting `MNEMARK_PROPOSAL_HINT` in the agents' environment:
+
+```bash
+export MNEMARK_PROPOSAL_HINT="Propose changes with the propose_memory tool."
+```
+
+A hint that is not blank:
+
+- enables the global read-only guard for every store-facing command, as
+  `MNEMARK_READ_ONLY=true` does; it can enable the guard but never disable it;
+- appears as `effective.proposal_hint`, next to `effective.read_only`, in
+  `mem config show`; as `proposal_hint` in `prime --format json`; as the last
+  line of the text `prime` protocol section, outside the prior-data block; and
+  as `details.proposal_hint` on the `safety_violation` error of a blocked
+  command.
+
+`mem` collapses the hint to one line and rejects a hint over 1,000 characters
+or one that looks like a secret. The hint is operator configuration, never store
+data, and mnemark does not know what receives the proposal. `mem contract`,
+`mem schema`, and `mem operation` ignore it and stay store-independent.
+
 ## Portable store layout
 
 Portable runtime stores can include reusable artifact files under the active

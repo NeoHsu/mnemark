@@ -9,7 +9,8 @@
     "root": { "type": "string" },
     "scopes": { "type": "array", "items": { "type": "string" } },
     "sections": { "type": "object" },
-    "graph_context": { "type": ["object", "null"] }
+    "graph_context": { "type": ["object", "null"] },
+    "proposal_hint": { "type": "string", "minLength": 1, "maxLength": 1000 }
   },
   "additionalProperties": true
 }

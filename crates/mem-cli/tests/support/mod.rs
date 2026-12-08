@@ -49,6 +49,21 @@ impl TestRepo {
         run_fail(self.path(), args)
     }
 
+    pub fn run_with_env(&self, args: &[&str], key: &str, value: &str) -> String {
+        let output = repo_command(self.path(), args)
+            .env(key, value)
+            .output()
+            .expect("run mem with environment");
+        assert!(
+            output.status.success(),
+            "command failed: {:?}\nstdout={}\nstderr={}",
+            args,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).expect("utf8 stdout")
+    }
+
     pub fn run_fail_with_env(&self, args: &[&str], key: &str, value: &str) -> String {
         let output = repo_command(self.path(), args)
             .env(key, value)
@@ -134,12 +149,12 @@ impl TestRuntimeStore {
 
 fn run_installed_mem(mem: &Path, run_dir: &Path, home: &Path, args: &[&str]) -> Output {
     for attempt in 0..5 {
-        match Command::new(mem)
-            .current_dir(run_dir)
-            .env("MNEMARK_HOME", home)
-            .args(args)
-            .output()
-        {
+        let mut command = Command::new(mem);
+        command.current_dir(run_dir).env("MNEMARK_HOME", home);
+        for key in READ_ONLY_ENV {
+            command.env_remove(key);
+        }
+        match command.args(args).output() {
             Ok(output) => return output,
             Err(error) if error.kind() == ErrorKind::ExecutableFileBusy && attempt < 4 => {
                 thread::sleep(Duration::from_millis(25 * (attempt + 1)))
@@ -177,9 +192,15 @@ fn seed_repo(dir: &Path) {
     .expect("schema");
 }
 
+/// Read-only guards a developer shell may set; tests opt in explicitly.
+const READ_ONLY_ENV: [&str; 2] = ["MNEMARK_PROPOSAL_HINT", "MNEMARK_READ_ONLY"];
+
 fn repo_command(repo: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(mem_bin());
     command.current_dir(repo);
+    for key in READ_ONLY_ENV {
+        command.env_remove(key);
+    }
     if !args.contains(&"--home") {
         command.arg("--home").arg(repo);
     }

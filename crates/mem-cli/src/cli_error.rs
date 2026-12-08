@@ -1,10 +1,14 @@
 use std::fmt;
 
-use anyhow::Error;
+use anyhow::{Error, Result};
 use serde_json::{Map, Value, json};
+
+use crate::command_effect::CommandEffect;
+use crate::read_only::PROPOSAL_HINT_ENV;
 
 pub(crate) const INDEX_STALE_AFTER_WRITE: &str = "index_stale_after_write";
 pub(crate) const NOT_FOUND: &str = "not_found";
+pub(crate) const SAFETY_VIOLATION: &str = "safety_violation";
 pub(crate) const USAGE: &str = "usage";
 pub(crate) const VERSION_MISMATCH: &str = "version_mismatch";
 
@@ -65,6 +69,34 @@ pub(crate) fn not_found_error(message: impl Into<String>) -> Error {
 
 pub(crate) fn usage_error(message: impl Into<String>) -> Error {
     structured_error(USAGE, message, 2, Value::Object(Map::new()))
+}
+
+/// A command the read-only guard blocked. `details.effects` carries the
+/// classified effects, and `details.proposal_hint`, when the operator set one,
+/// says how this environment takes changes instead.
+pub(crate) fn read_only_violation_error(
+    effect: &CommandEffect,
+    proposal_hint: Option<&str>,
+) -> Result<Error> {
+    let effects = serde_json::to_string(effect)?;
+    let mut details = Map::new();
+    details.insert("effects".to_string(), serde_json::to_value(effect)?);
+    let message = match proposal_hint {
+        None => format!("command is blocked by --read-only; classified effects: {effects}"),
+        Some(hint) => {
+            details.insert("proposal_hint".to_string(), json!(hint));
+            format!(
+                "command is blocked by --read-only, which {PROPOSAL_HINT_ENV} implies; \
+                 classified effects: {effects}; operator proposal hint: {hint}"
+            )
+        }
+    };
+    Ok(structured_error(
+        SAFETY_VIOLATION,
+        message,
+        2,
+        Value::Object(details),
+    ))
 }
 
 pub(crate) fn version_mismatch_error(skill_version: &str, update_command: &str) -> Error {

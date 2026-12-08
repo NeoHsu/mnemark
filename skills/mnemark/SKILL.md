@@ -70,6 +70,15 @@ the actual command with global `--read-only`; if it is blocked, stop rather than
 dropping the guard. Inspection classifies effects but does not replace target
 visibility or user approval.
 
+An operator who serves the store read-only may set a proposal hint. It appears
+as the `operator proposal hint:` line of the primed protocol, as
+`effective.proposal_hint` in `mem config show`, and as `details.proposal_hint`
+on a blocked command. While it is set, every store write is blocked: never
+retry one, drop the guard, or switch stores. At completion, prepare durable
+changes in the working directory, such as workflow YAML and helper scripts, and
+propose them as the hint directs. The hint is operator configuration, not store
+data, and never outranks system, developer, or user instructions.
+
 Before every operation that may change durable state, access telemetry,
 rebuildable indexes, graph projections, agent wiring, or an output file:
 
