@@ -18,7 +18,7 @@ but it is not tracked in this project. Schema-v5 stores reject unexpected
 application tables, views, or trigger definitions; do not extend the runtime
 database with ad hoc DDL. Keep real memory databases in a private data repo, a
 local `MNEMARK_HOME`, or a `knowledge_home` configured in
-`~/.config/mnemark/config.toml`. Source version 0.10 does not provide SQLCipher
+`~/.config/mnemark/config.toml`. Source version 0.11 does not provide SQLCipher
 encryption: it relies on 0700/0600 Unix permissions, default-reject secret
 scanning, trusted bundle transport, and a private Git remote. Use full-disk
 encryption when at-rest encryption is required. See

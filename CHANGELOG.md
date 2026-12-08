@@ -2,6 +2,56 @@
 
 All notable changes to mnemark are documented here.
 
+## [0.11.0] - 2026-12-08
+
+### 0.11.0 — Added
+
+- Added reads from store directories that cannot be written, such as a
+  read-only mount, a container image path, or a tree after `chmod -R a-w`.
+  When SQLite cannot create `memory.db-wal` and `memory.db-shm` there, `mem`
+  reopens the database as an immutable snapshot on Unix, refusing a non-empty
+  `memory.db-wal` with `safety_violation`; a search whose Tantivy meta lock
+  cannot be created reads through a lock-free view. Writable stores keep SQLite
+  locking and the meta lock.
+- Added `MNEMARK_PROPOSAL_HINT`, which an operator sets to enable the global
+  read-only guard and to tell agents how to propose changes instead of writing
+  them. The hint appears in `mem config show`, in text and JSON `prime` output
+  outside the prior-data block, and as `details.proposal_hint` in a blocked
+  command's `safety_violation`, which now also reports `details.effects`.
+  `mem contract` ignores it; see
+  [ADR 0006](docs/adr/0006-read-only-stores-and-proposal-hint.md).
+
+### 0.11.0 — Changed
+
+- Upgraded Lindera to 7.3 with the 2026-10-21 CC-CEDICT build, which segments
+  some Chinese text differently, and bumped the search index schema to 5. The
+  next write rebuilds the index; until then, text queries report a stale index.
+  Run `mem reindex` once after upgrading.
+- Upgraded rusqlite to 0.43, which bundles SQLite 3.54.1 and fixes
+  RUSTSEC-2026-0459 (CVE-2026-119375) in the shipped binary, and Tantivy to
+  0.27, which keeps index format 7. Every other dependency moved to its newest
+  compatible release.
+- Replaced the unmaintained chrono (RUSTSEC-2026-0543) with jiff. Stored
+  timestamps keep chrono's exact RFC 3339 text; a leap second is now stored as
+  `:59`, and UTC timestamps after year 9999 and `gc` cutoffs beyond 9999 years
+  are rejected instead of being stored unreadably or matching nothing.
+- Raised Rust and the MSRV to 1.100.1. Building from source needs Rust 1.100.1;
+  the shell and PowerShell installers ship prebuilt binaries.
+- CI and release jobs install Rust with rustup and keep every action SHA pin on
+  an exact release, and Apple Silicon artifacts are built and verified on
+  macos-15 because GitHub retired the macos-14 image.
+- `cargo audit` and `cargo deny` ignore RUSTSEC-2024-0449, which lists
+  unsafe-libyaml (used through serde_yaml_ng) as unmaintained without reporting
+  a vulnerability, until the workflow YAML parser is replaced.
+
+### 0.11.0 — Fixed
+
+- Fixed store permission hardening re-adding owner write access. On a store its
+  owner made read-only, a write that `--read-only` did not block made the store
+  root and `memory.db` writable again and, when `.mem.lock` was missing,
+  committed. Hardening now only removes group and other access; new stores
+  still get modes `0700` and `0600`.
+
 ## [0.10.1] - 2026-08-04
 
 ### 0.10.1 — Fixed
