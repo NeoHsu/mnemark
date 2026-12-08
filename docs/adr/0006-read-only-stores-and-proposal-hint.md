@@ -42,6 +42,10 @@ store `config.toml`, a `managed` field in `mem contract`, and a
   fallbacks change nothing for single-user local stores.
 - Read-only stores must not change while they are read. Publish a copy made
   while no `mem` process has the store open, so `memory.db-wal` is gone.
+- Permission hardening removes group and other access but never adds a
+  permission, so a write that is not guarded fails on a store its owner made
+  read-only and leaves it unchanged. Re-adding owner write access had let such
+  a write commit to a store without `.mem.lock`.
 - The hint can enable the read-only guard but never disable it, so it cannot
   weaken the compatibility rule against bypassing read-only enforcement.
 - A store's own data cannot claim to be managed or give agents instructions;

@@ -45,7 +45,7 @@ The local operating-system account is trusted. A process with permission to modi
 - Resource limits for text, files, archives, graph payloads, paths, and collection sizes.
 - Bundle path allowlisting, regular-file-only extraction, per-file SHA-256, and rollback-safe replacement.
 - Sync isolation, disabled hooks/signing/prompts, semantic database conflict merge, pulled-state validation, and rollback.
-- Unix store permissions hardened to directory mode `0700` and file mode `0600`.
+- Unix store permissions restricted to at most directory mode `0700` and file mode `0600`; hardening never adds a permission, so a store its owner made read-only stays read-only.
 - Release CI vulnerability audit, cargo-deny license/source policy, crates.io provenance/license-metadata checks, Git history/current-source secret scans, native tests and execution of the exact archived binaries, SHA-pinned Actions, a pinned SHA-256 gate for the CC-CEDICT build input, checksum-verifying installers, CycloneDX 1.5 SBOMs, and build-provenance attestations.
 GitHub-hosted controls such as secret scanning, push protection, and private
 vulnerability reporting are repository settings rather than binary guarantees.

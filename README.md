@@ -281,8 +281,9 @@ The qualified deployment profile is deliberately narrow:
 - host-level encrypted storage for confidential memory.
 
 Bundle hashes detect corruption, not publisher identity. Secret scanning is
-defense in depth, not DLP. Unix permissions are enforced as `0700`/`0600`;
-Windows user-only ACL verification must be performed with platform tooling.
+defense in depth, not DLP. Unix permissions are restricted to at most
+`0700`/`0600`; Windows user-only ACL verification must be performed with
+platform tooling.
 
 Read [Security](SECURITY.md) before operating a real store.
 

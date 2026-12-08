@@ -74,8 +74,10 @@ priority is:
 
 Writes update SQLite in a transaction, write durable UID-addressed
 changelog/side-state rows, and mark graph materialization dirty before updating
-the Tantivy index. New stores use Unix mode 0700 for the root and 0600 for
-`memory.db`/the lock file; `mem doctor` reports drift. Read commands never
+the Tantivy index. Writes remove group and other permissions from the store
+root, `memory.db`, and the lock file without adding any, so a new store gets
+Unix modes 0700 and 0600, and a store its owner made read-only stays
+read-only; `mem doctor` reports group or other access. Read commands never
 initialize or migrate a store. Schema upgrades and same-version compatibility
 repairs are explicit through `mem migrate --dry-run` and backup-first
 `mem migrate`. The graph index is deterministic local context and can be rebuilt

@@ -174,6 +174,31 @@ fn read_only_store_directory_serves_reads_without_changing_files() {
     assert_eq!(read_only_tree::snapshot(repo.path()), before);
 }
 
+#[cfg(unix)]
+#[test]
+fn unguarded_write_to_read_only_store_fails_without_changing_it() {
+    let repo = TestRepo::new("read-only-unguarded-write");
+    seed_store(&repo);
+    // Publish the store without its lock file: re-adding write access to the
+    // root once let such a write create the lock and commit.
+    fs::remove_file(repo.join(".mem.lock")).expect("remove lock file");
+    let Some(_read_only) = read_only_tree::ReadOnlyTree::new(repo.path()) else {
+        return;
+    };
+    let before = read_only_tree::snapshot(repo.path());
+
+    repo.run_fail(&[
+        "save",
+        "--name",
+        "unguarded_write",
+        "--content",
+        "Trigger: an unguarded write. Action: fail. Why: the store is read-only.",
+        "--force",
+    ]);
+
+    assert_eq!(read_only_tree::snapshot(repo.path()), before);
+}
+
 #[test]
 fn proposal_hint_forces_read_only_and_reaches_agents() {
     let repo = TestRepo::new("proposal-hint");

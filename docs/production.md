@@ -15,9 +15,10 @@ discovery and command effects are authoritative in
 - up to 10,000 memories per supported store;
 - full-disk or private-volume encryption when confidentiality matters.
 
-Unix installs enforce store mode `0700` and database/lock mode `0600`. Windows
-builds cannot automatically prove an equivalent current-user-only ACL; apply
-and verify one with platform tooling before storing sensitive material.
+Unix installs restrict the store to at most mode `0700` and the database and
+lock file to at most `0600`. Windows builds cannot automatically prove an
+equivalent current-user-only ACL; apply and verify one with platform tooling
+before storing sensitive material.
 
 Stores and bundles are plaintext. Bundle hashes detect corruption, not
 publisher identity.

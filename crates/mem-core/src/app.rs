@@ -374,10 +374,7 @@ fn harden_store_permissions(root: &std::path::Path, db: &std::path::Path) -> Res
 
 #[cfg(unix)]
 fn harden_directory_permissions(path: &std::path::Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-        .with_context(|| format!("set permissions on {}", path.display()))
+    restrict_permissions(path, 0o700)
 }
 
 #[cfg(not(unix))]
@@ -387,10 +384,27 @@ fn harden_directory_permissions(_path: &std::path::Path) -> Result<()> {
 
 #[cfg(unix)]
 fn harden_file_permissions(path: &std::path::Path) -> Result<()> {
+    restrict_permissions(path, 0o600)
+}
+
+/// Remove every permission outside `allowed` without adding any. Group and
+/// other access goes away, while a store its owner made read-only stays
+/// read-only instead of becoming writable again before a write fails.
+#[cfg(unix)]
+fn restrict_permissions(path: &std::path::Path, allowed: u32) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-        .with_context(|| format!("set permissions on {}", path.display()))
+    let mode = fs::metadata(path)
+        .with_context(|| format!("read permissions of {}", path.display()))?
+        .permissions()
+        .mode()
+        & 0o7777;
+    let restricted = mode & allowed;
+    if restricted != mode {
+        fs::set_permissions(path, fs::Permissions::from_mode(restricted))
+            .with_context(|| format!("set permissions on {}", path.display()))?;
+    }
+    Ok(())
 }
 
 #[cfg(not(unix))]
@@ -406,4 +420,42 @@ fn default_root(config: &Config) -> (PathBuf, StoreSource) {
         return (path, StoreSource::UserConfig);
     }
     (expand_home("~/.mnemark"), StoreSource::Default)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    use super::{harden_directory_permissions, harden_file_permissions};
+
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).expect("metadata").permissions().mode() & 0o7777
+    }
+
+    fn hardened(path: &Path, before: u32, harden: fn(&Path) -> anyhow::Result<()>) -> u32 {
+        fs::set_permissions(path, Permissions::from_mode(before)).expect("set mode");
+        harden(path).expect("harden");
+        mode(path)
+    }
+
+    #[test]
+    fn hardening_removes_shared_access_without_adding_any() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = dir.path().join("store");
+        fs::create_dir(&store).expect("store dir");
+        let db = store.join("memory.db");
+        fs::write(&db, b"").expect("db file");
+
+        assert_eq!(hardened(&db, 0o644, harden_file_permissions), 0o600);
+        assert_eq!(hardened(&db, 0o744, harden_file_permissions), 0o600);
+        assert_eq!(hardened(&db, 0o444, harden_file_permissions), 0o400);
+
+        let shared = hardened(&store, 0o2755, harden_directory_permissions);
+        let read_only = hardened(&store, 0o555, harden_directory_permissions);
+        fs::set_permissions(&store, Permissions::from_mode(0o700)).expect("restore");
+        assert_eq!(shared, 0o700);
+        assert_eq!(read_only, 0o500);
+    }
 }
