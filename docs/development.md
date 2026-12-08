@@ -89,11 +89,20 @@ memory/workflow/artifact/graph state, corruption rejection, migration preview,
 and a network-free local sync checkpoint.
 
 A release candidate also requires a unique version, a dated changelog heading,
-a clean tree, and the complete gate:
+a clean tree, and the complete gate. Write the release notes under
+`## [Unreleased — <version>]`, then advance every versioned surface in
+lockstep; `--release-date` dates that changelog entry:
 
 ```bash
+scripts/bump-version.py <version> --release-date <YYYY-MM-DD>
+python3 scripts/check-skill-version.py
 RELEASE_TAG=v<version> scripts/check-release-readiness.sh
 ```
+
+`bump-version.py` writes nothing unless every edit applies, and it refuses
+while another tracked file still names the previous version: add that file to
+its `PINNED_FILES` or reword the mention. Without `--release-date` it opens the
+`Unreleased` entry for a development bump.
 
 `ALLOW_DIRTY=1`, `REQUIRE_AUX_TOOLS=0`, and `RUN_BENCHMARK=0` are bounded
 development options and cannot qualify a release. Tagging, pushing, and

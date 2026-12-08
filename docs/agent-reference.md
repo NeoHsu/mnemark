@@ -201,7 +201,8 @@ release smoke, recovery, and benchmark protocols.
 - CLI, skill frontmatter, compatibility manifest, lockfile, tagged install docs,
   and release tag use exact version lockstep. During development, the changelog
   uses `## [Unreleased — <version>]`; release qualification requires a dated
-  version heading. Run `python3 scripts/check-skill-version.py` after changing
-  any versioned surface.
+  version heading. Change the version with `scripts/bump-version.py <version>`,
+  which edits every versioned surface together, and run
+  `python3 scripts/check-skill-version.py` after changing any of them.
 - Prefer one authoritative explanation and cross-reference it instead of
   duplicating long sections.
