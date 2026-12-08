@@ -68,8 +68,13 @@ mem --read-only prime
 ```
 
 A mismatch exits 2 with `code: version_mismatch` before configuration or store
-data is read. `mem setup <platform>` is preferred because the binary embeds the
-matching skill and installs policy version 6 plus guarded session wiring.
+data is read, and its `recommended_action` addresses the older side. When the
+skill, policy, or hook pins an older release, `update_command` is
+`mem setup <platform>`, which is preferred because the binary embeds the
+matching skill and setup replaces the policy version 6 block and guarded session
+wiring that an earlier release installed. When `mem` is older than the skill,
+`update_command` is null: upgrade `mem`, or restart the agent if `PATH` still
+resolves the older binary, rather than installing an older skill.
 
 ## Persisted-data compatibility
 

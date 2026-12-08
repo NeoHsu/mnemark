@@ -99,19 +99,21 @@ pub(crate) fn read_only_violation_error(
     ))
 }
 
-pub(crate) fn version_mismatch_error(skill_version: &str, update_command: &str) -> Error {
+pub(crate) fn version_mismatch_error(
+    skill_version: &str,
+    message: String,
+    recommended_action: &str,
+    update_command: Option<&str>,
+) -> Error {
     structured_error(
         VERSION_MISMATCH,
-        format!(
-            "mnemark skill {skill_version} is incompatible with mem {}; install the exact matching skill release",
-            env!("CARGO_PKG_VERSION")
-        ),
+        message,
         2,
         json!({
             "cli_version": env!("CARGO_PKG_VERSION"),
             "skill_version": skill_version,
             "compatible": false,
-            "recommended_action": "install the skill release matching the CLI, then rerun the compatibility gate",
+            "recommended_action": recommended_action,
             "update_command": update_command
         }),
     )

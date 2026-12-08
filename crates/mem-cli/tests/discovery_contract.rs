@@ -277,13 +277,55 @@ fn skill_version_gate_fails_before_store_discovery() {
     let stderr: serde_json::Value =
         serde_json::from_slice(&output.stderr).expect("version error stderr");
     assert_eq!(stdout["skill_compatibility"]["compatible"], false);
+    assert_eq!(
+        stdout["skill_compatibility"]["update_command"],
+        "mem setup <platform>"
+    );
     assert_eq!(stderr["code"], "version_mismatch");
     assert_eq!(stderr["retryable"], false);
+    assert_eq!(stderr["details"]["update_command"], "mem setup <platform>");
     assert!(
-        stderr["details"]["update_command"]
+        stderr["message"]
             .as_str()
-            .expect("update command")
-            .contains("tree/v0.11.1")
+            .expect("message")
+            .starts_with("mnemark skill 0.8.0 is older than mem")
     );
     fs::remove_dir_all(config_root).ok();
+}
+
+#[test]
+fn skill_version_gate_asks_for_a_newer_mem_instead_of_an_older_skill() {
+    let output = Command::new(mem_bin())
+        .args(["--json-errors", "contract", "--skill-version", "999.0.0"])
+        .output()
+        .expect("run skill gate");
+    assert_eq!(output.status.code(), Some(2));
+    let stdout: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("compatibility report stdout");
+    let stderr: serde_json::Value =
+        serde_json::from_slice(&output.stderr).expect("version error stderr");
+    let compatibility = &stdout["skill_compatibility"];
+    assert_eq!(compatibility["compatible"], false);
+    assert!(compatibility["update_command"].is_null());
+    assert!(
+        compatibility["recommended_action"]
+            .as_str()
+            .expect("recommended action")
+            .starts_with("upgrade mem to 999.0.0")
+    );
+    assert_eq!(stderr["code"], "version_mismatch");
+    assert!(stderr["details"]["update_command"].is_null());
+    assert_eq!(
+        stderr["details"]["recommended_action"],
+        compatibility["recommended_action"]
+    );
+    assert!(
+        stderr["message"]
+            .as_str()
+            .expect("message")
+            .starts_with(&format!(
+                "mem {} is older than mnemark skill 999.0.0",
+                env!("CARGO_PKG_VERSION")
+            ))
+    );
 }

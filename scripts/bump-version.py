@@ -33,7 +33,6 @@ ISO_DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 # Files in which every mention of the current version pins the source contract.
 PINNED_FILES = (
     "README.md",
-    "crates/mem-cli/tests/discovery_contract.rs",
     "docs/compatibility.md",
     "docs/evaluation.md",
     "docs/getting-started.md",

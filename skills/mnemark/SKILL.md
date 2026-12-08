@@ -21,12 +21,16 @@ mem --json-errors contract --skill-version 0.11.1
 ```
 
 Proceed only when `skill_compatibility.compatible` is `true`. On mismatch, stop
-and show the returned `update_command`; run it only with user approval, then
-rerun the gate. If this CLI does not recognize `--skill-version`, run only
-`mem --version`, report that this skill requires `0.11.1`, and offer the tagged
-skill install command without executing it automatically. Merely consuming an
-already-injected mnemark context block does not invoke the CLI and does not
-require a second gate.
+and report its `recommended_action`. If its `cli_version` is older than this
+skill, `mem` on `PATH` needs the upgrade: ask the user to upgrade `mem`, or to
+restart the agent if `PATH` still resolves an older binary, and do not run the
+`update_command`, because older releases suggest an older skill there.
+Otherwise show the `update_command`, such as `mem setup <platform>`, run it only
+with user approval after its dry run, and rerun the gate in a new session. If
+this CLI does not recognize `--skill-version`, it predates this skill: run only
+`mem --version`, report that this skill requires `0.11.1`, and ask the user to
+upgrade `mem`. Merely consuming an already-injected mnemark context block does
+not invoke the CLI and does not require a second gate.
 
 ## Session Context Gate
 

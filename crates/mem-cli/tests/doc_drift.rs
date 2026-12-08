@@ -529,6 +529,7 @@ fn mnemark_skill_keeps_safety_and_routing_boundaries() {
         "Stores and bundles are plaintext",
         "do not authenticate the bundle publisher",
         "does not copy an external file",
+        "do not run the `update_command`",
     ] {
         assert!(
             normalized.contains(required),
