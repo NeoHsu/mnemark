@@ -487,6 +487,108 @@ fn setup_upgrades_v3_policy_block_to_v6() {
 }
 
 #[test]
+fn setup_updates_policy_and_hook_that_pin_another_release() {
+    let repo = TestRepo::new("setup-other-release");
+    let base = temp_path("setup-other-release-base");
+    fs::create_dir_all(&base).expect("base dir");
+    let base_str = base.to_str().expect("base");
+    let current = format!("--skill-version {}", env!("CARGO_PKG_VERSION"));
+    let previous = "--skill-version 0.10.1";
+    let policy_path = base.join(".claude/CLAUDE.md");
+    let settings_path = base.join(".claude/settings.json");
+
+    // Recreate what 0.10.1 installed, with a section that another installer
+    // appended directly after the policy block.
+    repo.run(&["setup", "claude-code", "--base-dir", base_str, "--no-skill"]);
+    let policy = fs::read_to_string(&policy_path)
+        .expect("policy")
+        .replace(&current, previous);
+    let seeded_policy = format!("{}\n# graphify\nuser content\n", policy.trim_end());
+    fs::write(&policy_path, &seeded_policy).expect("seed policy");
+    let seeded_settings = fs::read_to_string(&settings_path)
+        .expect("settings")
+        .replace(&current, previous);
+    fs::write(&settings_path, &seeded_settings).expect("seed settings");
+
+    let output = repo.run(&[
+        "setup",
+        "claude-code",
+        "--base-dir",
+        base_str,
+        "--no-skill",
+        "--dry-run",
+    ]);
+    let result: serde_json::Value = serde_json::from_str(&output).expect("dry-run json");
+    assert_eq!(result["policy"]["action"], "upgraded");
+    assert_eq!(result["policy"]["previous_version"], "0.10.1");
+    assert_eq!(result["session_hook"]["action"], "upgrade");
+    assert_eq!(result["session_hook"]["previous_version"], "0.10.1");
+    assert_eq!(
+        fs::read_to_string(&policy_path).expect("policy"),
+        seeded_policy
+    );
+    assert_eq!(
+        fs::read_to_string(&settings_path).expect("settings"),
+        seeded_settings
+    );
+
+    let output = repo.run(&["setup", "claude-code", "--base-dir", base_str, "--no-skill"]);
+    let result: serde_json::Value = serde_json::from_str(&output).expect("setup json");
+    assert_eq!(result["policy"]["status"], "upgraded");
+    assert_eq!(result["policy"]["previous_version"], "0.10.1");
+    assert_eq!(result["session_hook"]["status"], "upgraded");
+    assert_eq!(result["session_hook"]["previous_version"], "0.10.1");
+
+    let policy = fs::read_to_string(&policy_path).expect("policy");
+    assert!(policy.contains(&current));
+    assert!(!policy.contains(previous));
+    assert!(policy.ends_with("explicit approval.\n\n# graphify\nuser content\n"));
+    let settings: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&settings_path).expect("settings"))
+            .expect("settings json");
+    let entries = settings["hooks"]["SessionStart"]
+        .as_array()
+        .expect("SessionStart entries");
+    assert_eq!(entries.len(), 1);
+    let command = entries[0]["hooks"][0]["command"]
+        .as_str()
+        .expect("hook command");
+    assert!(command.contains(&current));
+    assert!(!command.contains(previous));
+
+    let output = repo.run(&["setup", "claude-code", "--base-dir", base_str, "--no-skill"]);
+    let result: serde_json::Value = serde_json::from_str(&output).expect("setup json");
+    assert_eq!(result["policy"]["status"], "already_present");
+    assert_eq!(result["session_hook"]["status"], "already_present");
+
+    fs::remove_dir_all(base).ok();
+}
+
+#[test]
+fn setup_keeps_current_policy_without_the_blank_line_after_it() {
+    let repo = TestRepo::new("setup-policy-unseparated");
+    let base = temp_path("setup-policy-unseparated-base");
+    fs::create_dir_all(&base).expect("base dir");
+    let base_str = base.to_str().expect("base");
+    let target = base.join(".codex/AGENTS.md");
+
+    repo.run(&["setup", "codex", "--base-dir", base_str, "--no-skill"]);
+    let policy = fs::read_to_string(&target).expect("policy");
+    let unseparated = format!("{}\n# Keep\n", policy.trim_end());
+    fs::write(&target, &unseparated).expect("remove blank line");
+
+    let output = repo.run(&["setup", "codex", "--base-dir", base_str, "--no-skill"]);
+    let result: serde_json::Value = serde_json::from_str(&output).expect("setup json");
+    assert_eq!(result["policy"]["status"], "already_present");
+    assert_eq!(
+        fs::read_to_string(&target).expect("policy after"),
+        unseparated
+    );
+
+    fs::remove_dir_all(base).ok();
+}
+
+#[test]
 fn setup_reports_drifted_v6_policy_without_overwriting_it() {
     let repo = TestRepo::new("setup-policy-drift");
     let base = temp_path("setup-policy-drift-base");

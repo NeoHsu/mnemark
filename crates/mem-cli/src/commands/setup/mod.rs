@@ -3,6 +3,7 @@ mod platform;
 mod policy;
 mod skill;
 mod transaction;
+mod versioned;
 
 use super::*;
 use hook::wire_claude_hook;
@@ -10,13 +11,16 @@ use policy::install_policy;
 use skill::install_shared_skill;
 use transaction::SetupTransaction;
 
-pub(crate) use hook::{HOOK_COMMAND, is_custom_prime_hook, is_legacy_hook_command};
+pub(crate) use hook::{
+    HOOK_COMMAND, is_custom_prime_hook, is_legacy_hook_command, managed_hook_version,
+};
 pub(crate) use platform::{PLATFORMS, PlatformSpec, SHARED_SKILLS_DIR, base_dir, platform_by_name};
 pub(crate) use policy::{
     POLICY_MARKER_V2, POLICY_MARKER_V3, POLICY_MARKER_V4, POLICY_MARKER_V5, POLICY_MARKER_V6,
-    has_current_policy, has_v4_policy, has_v5_policy,
+    has_current_policy, has_v4_policy, has_v5_policy, other_release_policy_version,
 };
 pub(crate) use skill::{skill_files_current, skill_link_points_to};
+pub(crate) use versioned::RELEASE_VERSION;
 
 pub(crate) fn cmd_setup(command: SetupCommand) -> Result<()> {
     match command {

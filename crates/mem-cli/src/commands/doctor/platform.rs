@@ -2,9 +2,19 @@ use super::super::*;
 use super::report::check;
 use crate::commands::setup::{
     HOOK_COMMAND, POLICY_MARKER_V2, POLICY_MARKER_V3, POLICY_MARKER_V4, POLICY_MARKER_V5,
-    POLICY_MARKER_V6, PlatformSpec, has_current_policy, has_v4_policy, has_v5_policy,
-    is_custom_prime_hook, is_legacy_hook_command, skill_files_current, skill_link_points_to,
+    POLICY_MARKER_V6, PlatformSpec, RELEASE_VERSION, has_current_policy, has_v4_policy,
+    has_v5_policy, is_custom_prime_hook, is_legacy_hook_command, managed_hook_version,
+    other_release_policy_version, skill_files_current, skill_link_points_to,
 };
+
+/// The mnemark SessionStart hook found in Claude Code settings.
+enum SessionHook {
+    Current,
+    Legacy,
+    OtherRelease(String),
+    Custom,
+    Absent,
+}
 
 pub(super) fn check_shared_skill(checks: &mut Vec<Value>, shared_root: &Path) {
     if skill_files_current(shared_root) {
@@ -45,20 +55,31 @@ pub(super) fn check_platform(
 ) {
     let prefix = platform.name;
     let instructions = base.join(platform.instructions);
-    match fs::read_to_string(&instructions) {
-        Ok(content) if has_current_policy(&content) => checks.push(check(
+    match fs::read_to_string(&instructions).as_deref() {
+        Ok(content) if has_current_policy(content) => checks.push(check(
             format!("{prefix}.policy"),
             "ok",
             format!("v6 policy in {}", instructions.display()),
             None,
         )),
+        Ok(content) if let Some(version) = other_release_policy_version(content) => {
+            checks.push(check(
+                format!("{prefix}.policy"),
+                "warn",
+                format!(
+                    "v6 policy for mem {version}, not {RELEASE_VERSION}, in {}",
+                    instructions.display()
+                ),
+                Some("run `mem setup <platform>` to update the policy block"),
+            ))
+        }
         Ok(content) if content.contains(POLICY_MARKER_V6) => checks.push(check(
             format!("{prefix}.policy"),
             "warn",
             format!("drifted v6 policy in {}", instructions.display()),
             Some("replace the managed block with the policy from `mem setup <platform> --dry-run`"),
         )),
-        Ok(content) if has_v5_policy(&content) => checks.push(check(
+        Ok(content) if has_v5_policy(content) => checks.push(check(
             format!("{prefix}.policy"),
             "warn",
             format!("v5 policy in {}", instructions.display()),
@@ -70,7 +91,7 @@ pub(super) fn check_platform(
             format!("drifted v5 policy in {}", instructions.display()),
             Some("replace the managed block with the policy from `mem setup <platform> --dry-run`"),
         )),
-        Ok(content) if has_v4_policy(&content) => checks.push(check(
+        Ok(content) if has_v4_policy(content) => checks.push(check(
             format!("{prefix}.policy"),
             "warn",
             format!("v4 policy in {}", instructions.display()),
@@ -197,6 +218,7 @@ pub(super) fn check_platform(
             .map(|root| {
                 let mut current = false;
                 let mut legacy = false;
+                let mut other_release = None;
                 let mut custom = false;
                 if let Some(entries) = root
                     .pointer("/hooks/SessionStart")
@@ -214,6 +236,8 @@ pub(super) fn check_platform(
                                 current = true;
                             } else if is_legacy_hook_command(command) {
                                 legacy = true;
+                            } else if let Some(version) = managed_hook_version(command) {
+                                other_release = Some(version.to_owned());
                             } else if is_custom_prime_hook(command) {
                                 custom = true;
                             }
@@ -221,23 +245,25 @@ pub(super) fn check_platform(
                     }
                 }
                 if current {
-                    "current"
+                    SessionHook::Current
                 } else if legacy {
-                    "legacy"
+                    SessionHook::Legacy
+                } else if let Some(version) = other_release {
+                    SessionHook::OtherRelease(version)
                 } else if custom {
-                    "custom"
+                    SessionHook::Custom
                 } else {
-                    "absent"
+                    SessionHook::Absent
                 }
             });
         match status {
-            Some("current") => checks.push(check(
+            Some(SessionHook::Current) => checks.push(check(
                 format!("{prefix}.session_hook"),
                 "ok",
                 format!("SessionStart hook in {}", settings.display()),
                 None,
             )),
-            Some("legacy") => checks.push(check(
+            Some(SessionHook::Legacy) => checks.push(check(
                 format!("{prefix}.session_hook"),
                 "warn",
                 format!(
@@ -246,13 +272,22 @@ pub(super) fn check_platform(
                 ),
                 Some("run `mem setup claude-code` to upgrade the hook"),
             )),
-            Some("custom") => checks.push(check(
+            Some(SessionHook::OtherRelease(version)) => checks.push(check(
+                format!("{prefix}.session_hook"),
+                "warn",
+                format!(
+                    "SessionStart hook for mem {version}, not {RELEASE_VERSION}, in {}",
+                    settings.display()
+                ),
+                Some("run `mem setup claude-code` to update the hook"),
+            )),
+            Some(SessionHook::Custom) => checks.push(check(
                 format!("{prefix}.session_hook"),
                 "ok",
                 format!("custom mnemark SessionStart hook in {}", settings.display()),
                 None,
             )),
-            Some(_) => checks.push(check(
+            Some(SessionHook::Absent) => checks.push(check(
                 format!("{prefix}.session_hook"),
                 "warn",
                 format!("no mnemark SessionStart hook in {}", settings.display()),

@@ -158,7 +158,9 @@ mem setup opencode --dry-run
 
 Setup manages user-level policy, the exact bundled skill, platform links, and
 supported session hooks. It never selects the current repository as a store.
-Use `--base-dir` only for an intentional sandbox or alternate user root.
+Use `--base-dir` only for an intentional sandbox or alternate user root. After
+a `mem` upgrade, setup replaces the policy block and hook that an earlier
+release installed, so that they pin the new version.
 
 ## Memory writes, reads, and recovery
 

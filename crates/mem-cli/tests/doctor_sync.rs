@@ -261,6 +261,59 @@ fn doctor_warns_when_prime_hook_lacks_session_gates() {
 }
 
 #[test]
+fn doctor_warns_when_policy_and_hook_pin_another_release() {
+    let store = TestRuntimeStore::new("doctor-other-release");
+    store.run(&["init"]);
+    let base = temp_path("doctor-other-release-base");
+    fs::create_dir_all(&base).expect("base dir");
+    let base_str = base.to_str().expect("base");
+    store.run(&["setup", "claude-code", "--base-dir", base_str]);
+    let current = format!("--skill-version {}", env!("CARGO_PKG_VERSION"));
+    for file in [".claude/CLAUDE.md", ".claude/settings.json"] {
+        let path = base.join(file);
+        let pinned = fs::read_to_string(&path)
+            .expect("wiring file")
+            .replace(&current, "--skill-version 0.10.1");
+        fs::write(&path, pinned).expect("pin the previous release");
+    }
+    let doctor = || -> serde_json::Value {
+        let output = store.run(&[
+            "doctor",
+            "--platform",
+            "claude-code",
+            "--base-dir",
+            base_str,
+        ]);
+        serde_json::from_str(&output).expect("doctor json")
+    };
+
+    let report = doctor();
+    for id in ["claude-code.policy", "claude-code.session_hook"] {
+        let entry = find_check(&report["checks"], id);
+        assert_eq!(entry["status"], "warn", "{id}");
+        assert!(
+            entry["detail"]
+                .as_str()
+                .expect("detail")
+                .contains("for mem 0.10.1"),
+            "{id}"
+        );
+        assert!(
+            entry["fix"].as_str().expect("fix").contains("mem setup"),
+            "{id}"
+        );
+    }
+
+    store.run(&["setup", "claude-code", "--base-dir", base_str]);
+    let report = doctor();
+    for id in ["claude-code.policy", "claude-code.session_hook"] {
+        assert_eq!(find_check(&report["checks"], id)["status"], "ok", "{id}");
+    }
+
+    fs::remove_dir_all(base).ok();
+}
+
+#[test]
 fn doctor_errors_when_store_schema_is_newer_than_the_binary() {
     let store = TestRuntimeStore::new("doctor-newer-schema");
     store.run(&["init"]);

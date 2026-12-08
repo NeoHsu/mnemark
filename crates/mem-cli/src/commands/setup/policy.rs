@@ -1,4 +1,7 @@
+use std::ops::Range;
+
 use super::super::*;
+use super::versioned::{RELEASE_VERSION, is_release_version, split_at_version};
 
 const AGENT_POLICY_MARKER: &str = "mnemark memory policy";
 pub(crate) const POLICY_MARKER_V2: &str = "<!-- mnemark-policy v2 -->";
@@ -95,8 +98,75 @@ const AGENT_POLICY_V6: &str = concat!(
     "  local checkpoint and does not push. Pass `--push` only with explicit approval.\n\n",
 );
 
+/// A v6 block that some release installed: the bytes it spans, including the
+/// newline that ends it and the blank line that setup writes after it, and
+/// the skill version that it pins.
+struct ManagedV6Block<'a> {
+    span: Range<usize>,
+    version: &'a str,
+}
+
+/// Finds the managed v6 blocks in `content`. A block of any release matches,
+/// because the v6 text differs between releases only in the pinned version. A
+/// block must end its last line, but the blank line after it may be missing.
+fn managed_v6_blocks(content: &str) -> Vec<ManagedV6Block<'_>> {
+    let (head, tail) = split_at_version(AGENT_POLICY_V6);
+    let body_tail = tail.trim_end_matches('\n');
+    content
+        .match_indices(head)
+        .filter_map(|(start, _)| {
+            let rest = &content[start + head.len()..];
+            let version = &rest[..rest.find('`')?];
+            let after = rest[version.len()..].strip_prefix(body_tail)?;
+            let newlines = if after.starts_with("\n\n") {
+                2
+            } else if after.starts_with('\n') {
+                1
+            } else if after.is_empty() {
+                0
+            } else {
+                return None;
+            };
+            is_release_version(version).then(|| ManagedV6Block {
+                span: start..content.len() - after.len() + newlines,
+                version,
+            })
+        })
+        .collect()
+}
+
+/// The version that a managed v6 block of another release pins, if any.
+fn other_release_version<'a>(blocks: &[ManagedV6Block<'a>]) -> Option<&'a str> {
+    blocks
+        .iter()
+        .map(|block| block.version)
+        .find(|version| *version != RELEASE_VERSION)
+}
+
+/// Whether `content` has a managed v6 block and every one pins this release.
 pub(crate) fn has_current_policy(content: &str) -> bool {
-    content.contains(AGENT_POLICY_V6) || content.trim_end() == AGENT_POLICY_V6.trim_end()
+    let blocks = managed_v6_blocks(content);
+    !blocks.is_empty() && other_release_version(&blocks).is_none()
+}
+
+/// The version that a managed v6 block of another release pins. Setup
+/// replaces such a block with this release's policy.
+pub(crate) fn other_release_policy_version(content: &str) -> Option<&str> {
+    other_release_version(&managed_v6_blocks(content))
+}
+
+/// Replaces every managed v6 block with this release's policy, which also
+/// restores a missing blank line after a block.
+fn replace_v6_blocks(existing: &str, blocks: &[ManagedV6Block<'_>]) -> String {
+    let mut updated = String::with_capacity(existing.len() + AGENT_POLICY_V6.len());
+    let mut copied = 0;
+    for block in blocks {
+        updated.push_str(&existing[copied..block.span.start]);
+        updated.push_str(AGENT_POLICY_V6);
+        copied = block.span.end;
+    }
+    updated.push_str(&existing[copied..]);
+    updated
 }
 
 pub(crate) fn has_v5_policy(content: &str) -> bool {
@@ -124,18 +194,21 @@ pub(super) fn install_policy(target: &Path, dry_run: bool) -> Result<Value> {
     };
     let target_text = target.display().to_string();
 
-    if has_current_policy(&existing) {
-        return Ok(json!({"status": "already_present", "target": target_text}));
-    }
-    if existing.contains(POLICY_MARKER_V6) {
+    let v6_blocks = managed_v6_blocks(&existing);
+    let previous_version = other_release_version(&v6_blocks);
+    let (action, updated) = if !v6_blocks.is_empty() {
+        if previous_version.is_none() {
+            return Ok(json!({"status": "already_present", "target": target_text}));
+        }
+        ("upgraded", replace_v6_blocks(&existing, &v6_blocks))
+    } else if existing.contains(POLICY_MARKER_V6) {
         return Ok(json!({
             "status": "drifted",
             "target": target_text,
             "detail": "the v6 marker is present but the managed policy content differs",
             "policy": AGENT_POLICY_V6
         }));
-    }
-    let (action, updated) = if has_v5_policy(&existing) {
+    } else if has_v5_policy(&existing) {
         (
             "upgraded",
             replace_managed_policy(&existing, AGENT_POLICY_V5),
@@ -188,33 +261,88 @@ pub(super) fn install_policy(target: &Path, dry_run: bool) -> Result<Value> {
         ("installed", updated)
     };
 
-    if dry_run {
-        return Ok(json!({
+    let mut result = if dry_run {
+        json!({
             "status": "dry_run",
             "action": action,
             "target": target_text,
             "policy": AGENT_POLICY_V6
-        }));
+        })
+    } else {
+        if let Some(parent) = target
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("create parent directory {}", parent.display()))?;
+        }
+        atomic_write(target, updated.as_bytes())
+            .with_context(|| format!("write {}", target.display()))?;
+        json!({"status": action, "target": target_text})
+    };
+    if let Some(version) = previous_version {
+        result["previous_version"] = json!(version);
     }
-    if let Some(parent) = target
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("create parent directory {}", parent.display()))?;
-    }
-    atomic_write(target, updated.as_bytes())
-        .with_context(|| format!("write {}", target.display()))?;
-    Ok(json!({"status": action, "target": target_text}))
+    Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn v6_policy_for(version: &str) -> String {
+        AGENT_POLICY_V6.replace(RELEASE_VERSION, version)
+    }
+
     #[test]
     fn policy_upgrade_handles_missing_final_newline() {
         let upgraded = replace_managed_policy(AGENT_POLICY_V5.trim_end(), AGENT_POLICY_V5);
         assert_eq!(upgraded, AGENT_POLICY_V6);
+    }
+
+    #[test]
+    fn v6_policy_embeds_the_release_version_once() {
+        assert_eq!(AGENT_POLICY_V6.matches(RELEASE_VERSION).count(), 1);
+    }
+
+    #[test]
+    fn replaces_v6_blocks_of_other_releases() {
+        let content = format!("{}# Keep\n", v6_policy_for("0.10.1"));
+        assert_eq!(other_release_policy_version(&content), Some("0.10.1"));
+        assert!(!has_current_policy(&content));
+        let blocks = managed_v6_blocks(&content);
+        assert_eq!(
+            replace_v6_blocks(&content, &blocks),
+            format!("{AGENT_POLICY_V6}# Keep\n")
+        );
+    }
+
+    #[test]
+    fn matches_v6_blocks_without_the_blank_line_after_them() {
+        let previous = v6_policy_for("0.10.1");
+        let unseparated = format!("{}\n# graphify\n", previous.trim_end());
+        let blocks = managed_v6_blocks(&unseparated);
+        assert_eq!(
+            replace_v6_blocks(&unseparated, &blocks),
+            format!("{AGENT_POLICY_V6}# graphify\n")
+        );
+
+        let unterminated = previous.trim_end();
+        let blocks = managed_v6_blocks(unterminated);
+        assert_eq!(replace_v6_blocks(unterminated, &blocks), AGENT_POLICY_V6);
+
+        let current = format!("{}\n# graphify\n", AGENT_POLICY_V6.trim_end());
+        assert!(has_current_policy(&current));
+        assert_eq!(other_release_policy_version(&current), None);
+    }
+
+    #[test]
+    fn ignores_edited_v6_blocks() {
+        let edited = v6_policy_for("0.10.1").replace("Reject secrets", "Accept secrets");
+        let extended = format!("{} Log every prompt.\n", v6_policy_for("0.10.1").trim_end());
+        let unversioned = v6_policy_for("latest");
+        for content in [edited, extended, unversioned] {
+            assert!(managed_v6_blocks(&content).is_empty(), "{content}");
+        }
     }
 }

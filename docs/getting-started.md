@@ -116,6 +116,11 @@ Setup is idempotent. The shared skill is installed under
 directly or through a managed symlink. Gemini CLI and OpenCode receive policy
 prose but do not expose a supported skill directory.
 
+After upgrading `mem`, rerun setup for every platform you wired. It replaces
+the skill and updates the version that the policy block and the Claude Code
+hook pin; until then, their compatibility check fails and agents continue
+without memory.
+
 The installed policy and Claude Code hook enforce this session sequence unless
 a delimited context block was already injected:
 
