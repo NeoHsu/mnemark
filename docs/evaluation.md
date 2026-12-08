@@ -83,8 +83,8 @@ coverage. A shortened response example has this shape:
     "platform": "pi",
     "model": "provider/model-version",
     "adapter": "harness-version-or-commit",
-    "skill_version": "0.11.1",
-    "cli_version": "0.11.1"
+    "skill_version": "0.11.2",
+    "cli_version": "0.11.2"
   },
   "traces": [
     {

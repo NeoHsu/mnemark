@@ -2,6 +2,26 @@
 
 All notable changes to mnemark are documented here.
 
+## [0.11.2] - 2026-12-08
+
+### 0.11.2 — Fixed
+
+- Fixed `mem contract --skill-version` suggesting the wrong fix for a version
+  mismatch. It always offered `npx skills add` for its own release. After a
+  `mem` upgrade, that updated only the skill, left the policy block and session
+  hook on the old release, and, without `-g`, installed the skill into the
+  current directory. When the `mem` on `PATH` was older than the skill, it
+  offered that older skill. Now a skill, policy, or hook that pins an older
+  release gets `mem setup <platform>` as `update_command`, which replaces all
+  three; when `mem` itself is older, `update_command` is null and
+  `recommended_action` asks to upgrade `mem`, or to restart the agent if `PATH`
+  still resolves the older binary.
+- The bundled skill's compatibility gate now reports `recommended_action` and
+  never runs the `update_command` of a `mem` older than the skill, because
+  releases up to 0.11.1 offer an older skill there. When `mem` does not
+  recognize `--skill-version`, the gate asks for a `mem` upgrade instead of
+  offering a skill install.
+
 ## [0.11.1] - 2026-12-08
 
 ### 0.11.1 — Fixed

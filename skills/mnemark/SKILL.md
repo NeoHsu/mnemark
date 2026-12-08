@@ -1,7 +1,7 @@
 ---
 name: mnemark
 description: Use mnemark to operate durable agent memory through the local `mem` CLI and its active SQLite + Tantivy store. ALWAYS trigger for explicit `mem` or mnemark commands; durable remember/recall/update/supersede/delete requests such as "remember this", "記住", "幫我存", "查一下之前記住的", or "刪除這段記憶"; store setup, health, migration, audit, import/export, bundles, merge, sync, backup/restore requests such as "匯入記憶庫", "同步記憶庫", or "備份記憶庫"; memory-focused daily/weekly retrospectives; memory-store relationships such as "查看記憶之間的關聯"; and recurring procedures persisted or recalled as workflows, such as "把這個流程存成 runbook" or "找之前的工作流程". Do not use it for generic Git sync, ordinary data import/export, CI workflows, sprint retrospectives, codebase architecture or source-code dependency graphs, or auditing/developing a skill or source package unless the task also requires operating the mnemark store.
-compatibility: Requires mem CLI 0.11.1 exactly
+compatibility: Requires mem CLI 0.11.2 exactly
 ---
 
 # mnemark Skill
@@ -17,7 +17,7 @@ this once per session. This must be the session's first `mem` argv; do not probe
 `mem --help`, `mem --version`, config, or the store before it:
 
 ```bash
-mem --json-errors contract --skill-version 0.11.1
+mem --json-errors contract --skill-version 0.11.2
 ```
 
 Proceed only when `skill_compatibility.compatible` is `true`. On mismatch, stop
@@ -28,7 +28,7 @@ restart the agent if `PATH` still resolves an older binary, and do not run the
 Otherwise show the `update_command`, such as `mem setup <platform>`, run it only
 with user approval after its dry run, and rerun the gate in a new session. If
 this CLI does not recognize `--skill-version`, it predates this skill: run only
-`mem --version`, report that this skill requires `0.11.1`, and ask the user to
+`mem --version`, report that this skill requires `0.11.2`, and ask the user to
 upgrade `mem`. Merely consuming an already-injected mnemark context block does
 not invoke the CLI and does not require a second gate.
 

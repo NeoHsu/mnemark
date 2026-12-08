@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/NeoHsu/mnemark/blob/v0.11.1/docs/schemas/operation-list-v1.schema.json",
+  "$id": "https://github.com/NeoHsu/mnemark/blob/v0.11.2/docs/schemas/operation-list-v1.schema.json",
   "title": "mnemark operation catalog v1",
   "type": "object",
   "required": ["contract_version", "effect_source", "operations"],
