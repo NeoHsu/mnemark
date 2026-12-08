@@ -164,7 +164,7 @@ class AgentBehaviorEvaluationTests(unittest.TestCase):
                     "--json-errors",
                     "contract",
                     "--skill-version",
-                    "0.11.0",
+                    "0.11.1",
                 ],
             }
         )

@@ -2,6 +2,22 @@
 
 All notable changes to mnemark are documented here.
 
+## [0.11.1] - 2026-12-08
+
+### 0.11.1 — Fixed
+
+- Fixed `mem setup` not updating the policy block and Claude Code hook that an
+  earlier release installed. Both pin the installing release's skill version,
+  so after an upgrade their compatibility check failed and agents continued
+  without memory, while setup reported the policy as drifted without writing it
+  and kept the old hook. Setup now replaces both, reports the replaced version
+  as `previous_version`, and also recognizes a policy block whose following
+  blank line was removed. After upgrading from 0.10.0 or later, rerun
+  `mem setup <platform>` for each wired agent.
+- Fixed `mem doctor` reporting a Claude Code hook from an earlier release as a
+  working custom hook. It now warns when the policy block or hook pins another
+  release and points to `mem setup`.
+
 ## [0.11.0] - 2026-12-08
 
 ### 0.11.0 — Added
