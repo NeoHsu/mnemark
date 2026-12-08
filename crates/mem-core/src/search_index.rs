@@ -1,9 +1,15 @@
 use std::fs;
+use std::io;
 use std::ops::Bound;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use tantivy::collector::TopDocs;
+use tantivy::directory::error::{DeleteError, LockError, OpenReadError, OpenWriteError};
+use tantivy::directory::{
+    Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, WatchCallback, WatchHandle, WritePtr,
+};
 use tantivy::query::{
     AllQuery, BooleanQuery, BoostQuery, FuzzyTermQuery, Occur, Query, QueryParser, RangeQuery,
     TermQuery,
@@ -12,7 +18,9 @@ use tantivy::schema::{
     FAST, Field, INDEXED, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing,
     TextOptions, Value as TantivyValue,
 };
-use tantivy::{Index, IndexWriter, TantivyDocument, Term, doc};
+use tantivy::{
+    Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument, TantivyError, Term, doc,
+};
 
 use crate::atomic_file::atomic_write;
 use crate::error;
@@ -165,9 +173,8 @@ pub fn search_hits(
     limit: usize,
     filters: SearchFilters<'_>,
 ) -> Result<Vec<SearchHit>> {
-    let index = open_existing_index(index_path)?;
+    let (index, reader) = open_index_reader(index_path)?;
     let fields = fields_from_schema(index.schema())?;
-    let reader = index.reader()?;
     let searcher = reader.searcher();
     let query_text = if raw_query {
         query.trim().to_string()
@@ -341,6 +348,46 @@ fn ensure_index(path: &Path) -> Result<Index> {
 }
 
 fn open_existing_index(path: &Path) -> Result<Index> {
+    open_existing_index_with(path, |path| Index::open_in_dir(path))
+}
+
+/// Open a reader, falling back to a lock-free read-only view only when the
+/// index directory cannot be written.
+fn open_index_reader(path: &Path) -> Result<(Index, IndexReader)> {
+    let index = open_existing_index(path)?;
+    match index.reader() {
+        Ok(reader) => Ok((index, reader)),
+        Err(error) if is_read_only_lock_failure(&error) => {
+            let index = open_existing_index_with(path, |path| {
+                Index::open(ReadOnlyDirectory(MmapDirectory::open(path)?))
+            })?;
+            let reader = index
+                .reader_builder()
+                .reload_policy(ReloadPolicy::Manual)
+                .try_into()?;
+            Ok((index, reader))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Tantivy takes its meta lock by creating `.tantivy-meta.lock` with write
+/// access, which fails this way on a read-only mount or after `chmod a-w`.
+fn is_read_only_lock_failure(error: &TantivyError) -> bool {
+    matches!(
+        error,
+        TantivyError::LockFailure(LockError::IoError(io_error), _)
+            if matches!(
+                io_error.kind(),
+                io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+            )
+    )
+}
+
+fn open_existing_index_with(
+    path: &Path,
+    open: impl FnOnce(&Path) -> tantivy::Result<Index>,
+) -> Result<Index> {
     if !validate_index_directory(path)? {
         return Err(IndexCompatibilityError {
             marker_path: index_version_marker_path(path),
@@ -349,7 +396,7 @@ fn open_existing_index(path: &Path) -> Result<Index> {
         }
         .into());
     }
-    let index = Index::open_in_dir(path).map_err(|error| IndexCompatibilityError {
+    let index = open(path).map_err(|error| IndexCompatibilityError {
         marker_path: index_version_marker_path(path),
         expected: INDEX_SCHEMA_VERSION,
         found: IndexVersionFound::Invalid(format!("unreadable Tantivy index: {error}")),
@@ -357,6 +404,67 @@ fn open_existing_index(path: &Path) -> Result<Index> {
     read_index_version(path)?;
     register_tokenizers(&index)?;
     Ok(index)
+}
+
+/// A view of an index directory that this process cannot write.
+///
+/// The meta lock keeps a writer's garbage collection from deleting segments
+/// while a reader opens them. A directory nothing can write through this view
+/// has no such writer here, so the view grants the lock without a file and
+/// refuses every write. Like the SQLite immutable read, it assumes a snapshot
+/// that no other view changes while it is read.
+#[derive(Clone, Debug)]
+struct ReadOnlyDirectory(MmapDirectory);
+
+impl Directory for ReadOnlyDirectory {
+    fn get_file_handle(&self, path: &Path) -> Result<Arc<dyn FileHandle>, OpenReadError> {
+        self.0.get_file_handle(path)
+    }
+
+    fn delete(&self, path: &Path) -> Result<(), DeleteError> {
+        Err(DeleteError::IoError {
+            io_error: Arc::new(read_only_index_error()),
+            filepath: path.to_path_buf(),
+        })
+    }
+
+    fn exists(&self, path: &Path) -> Result<bool, OpenReadError> {
+        self.0.exists(path)
+    }
+
+    fn open_write(&self, path: &Path) -> Result<WritePtr, OpenWriteError> {
+        Err(OpenWriteError::wrap_io_error(
+            read_only_index_error(),
+            path.to_path_buf(),
+        ))
+    }
+
+    fn atomic_read(&self, path: &Path) -> Result<Vec<u8>, OpenReadError> {
+        self.0.atomic_read(path)
+    }
+
+    fn atomic_write(&self, _path: &Path, _data: &[u8]) -> io::Result<()> {
+        Err(read_only_index_error())
+    }
+
+    fn sync_directory(&self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn acquire_lock(&self, _lock: &Lock) -> Result<DirectoryLock, LockError> {
+        Ok(DirectoryLock::from(Box::new(())))
+    }
+
+    fn watch(&self, _callback: WatchCallback) -> tantivy::Result<WatchHandle> {
+        Ok(WatchHandle::empty())
+    }
+}
+
+fn read_only_index_error() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "the search index directory is not writable",
+    )
 }
 
 fn validate_index_directory(path: &Path) -> Result<bool> {

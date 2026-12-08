@@ -152,6 +152,31 @@ No read command initializes or migrates a store. Commands whose logical result
 is a read but which can refresh only rebuildable local state are called out
 explicitly.
 
+## Read-only stores
+
+A store can be served from a directory that its readers cannot write, such as a
+read-only mount, a path inside a container image, or a tree after
+`chmod -R a-w`. Commands that `--read-only` allows then run there without
+creating or changing any file in the store:
+
+- A SQLite reader of a WAL database needs `memory.db-wal` and `memory.db-shm`.
+  When the directory is not writable and those files cannot be created, `mem`
+  opens the database again as an immutable snapshot (Unix only). If a
+  non-empty `memory.db-wal` is present, it refuses with `safety_violation`
+  instead, because an immutable read would miss the committed changes that
+  file holds.
+- Tantivy takes its meta lock by creating `index/.tantivy-meta.lock`. When the
+  index directory is not writable, a search opens the index through a lock-free
+  view that refuses every write.
+- A missing or incompatible index fails with `compatibility` and is never
+  rebuilt. Plain `prime`, `query` without text, and `workflow find` read SQLite
+  only.
+
+Both fallbacks run only after the ordinary open fails for lack of write access,
+so a writable store behaves as before. They assume that nothing changes the
+store while it is read. Copy the store while no `mem` process has it open; the
+last connection to close checkpoints and removes `memory.db-wal`.
+
 ## Portable store layout
 
 Portable runtime stores can include reusable artifact files under the active

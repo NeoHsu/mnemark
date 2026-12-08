@@ -138,6 +138,18 @@ Ordinary query is no-touch and lock-free. `--touch` writes access telemetry;
 `--repair-index` explicitly permits rebuildable index repair. The hidden
 `--no-touch` flag is only a compatibility no-op.
 
+### Read-only store fallbacks
+
+`mem_core::db::open_read_only_database` serves every read-only SQLite open. It
+retries as an immutable snapshot only after a probe read fails with
+`SQLITE_CANTOPEN` or `SQLITE_READONLY_DIRECTORY`, and it refuses a non-empty
+`-wal` file first. The Tantivy search reader switches to its lock-free
+`ReadOnlyDirectory` only when taking the meta lock fails with `PermissionDenied`
+or `ReadOnlyFilesystem`. Keep both fallbacks behind those specific errors so
+that writable stores keep SQLite locking and the Tantivy meta lock. The
+integration test `read_only_store` removes write permission from a whole store
+and compares its files before and after the read commands.
+
 ### YAML dependency
 
 The workspace aliases the maintained `serde_yaml_ng` fork as `serde_yaml` in

@@ -42,6 +42,7 @@ mod introspection;
 mod memory;
 mod metadata;
 mod migration;
+mod read_only;
 mod reporting;
 mod security;
 mod workflow_runs;
@@ -63,6 +64,7 @@ pub use metadata::{
     STORE_ID_KEY, ensure_store_id, index_dirty, new_event_uid, set_index_dirty, store_id,
 };
 pub use migration::{migrate_schema, schema_compatibility_required};
+pub use read_only::open_read_only_database;
 pub use reporting::{grouped_count, query_json_rows};
 pub use security::{redact_store_secrets, validate_store_schema_objects, validate_store_secrets};
 pub use workflow_runs::{log_workflow_run, workflow_run_counts, workflow_run_stats};

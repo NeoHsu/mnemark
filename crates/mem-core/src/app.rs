@@ -5,13 +5,13 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use fs2::FileExt;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use uuid::Uuid;
 
 use crate::config::{Config, expand_home};
 use crate::db::{
-    ensure_store_id, migrate_schema, schema_compatibility_required, supported_schema_version,
-    validate_store_schema_objects,
+    ensure_store_id, migrate_schema, open_read_only_database, schema_compatibility_required,
+    supported_schema_version, validate_store_schema_objects,
 };
 use crate::error;
 use crate::search_index;
@@ -274,11 +274,7 @@ impl App {
                 self.db_path.display()
             )));
         }
-        let conn = Connection::open_with_flags(
-            &self.db_path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
-        )
-        .with_context(|| format!("open {} read-only", self.db_path.display()))?;
+        let conn = open_read_only_database(&self.db_path)?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;
         Ok(conn)
     }

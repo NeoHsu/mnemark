@@ -13,6 +13,7 @@ mod index_init_gc;
 mod lint;
 mod merge_import;
 mod prime;
+mod read_only_store;
 mod reconcile;
 mod retro;
 mod save_query;

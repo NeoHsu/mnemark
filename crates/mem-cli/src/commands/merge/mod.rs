@@ -48,7 +48,7 @@ pub(crate) fn merge_database(
     }
 
     let conn = app.conn()?;
-    let theirs = Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    let theirs = mem_core::db::open_read_only_database(db)
         .with_context(|| format!("open merge database {} read-only", db.display()))?;
     let incoming_schema: i64 = theirs.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let supported_schema = supported_schema_version();
@@ -174,8 +174,7 @@ fn redacted_merge_snapshot(source_path: &Path) -> Result<(PathBuf, PathBuf)> {
         .with_context(|| format!("create secure temporary directory {}", root.display()))?;
     let database = root.join("memory.db");
     let result = (|| -> Result<()> {
-        let source =
-            Connection::open_with_flags(source_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let source = mem_core::db::open_read_only_database(source_path)?;
         let mut destination = Connection::open(&database)?;
         rusqlite::backup::Backup::new(&source, &mut destination)?.run_to_completion(
             5,
