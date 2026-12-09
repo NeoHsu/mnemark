@@ -2,7 +2,11 @@ use std::collections::HashMap;
 
 use super::events::{compatible_uid_expression, effective_event_uid, local_event_id};
 use super::report::DurableEventMergeReport;
-use super::*;
+use anyhow::{Result, bail};
+use rusqlite::{Connection, params};
+use serde_json::{Value, json};
+
+use crate::util::*;
 
 pub(super) fn merge_semantic_revisions(
     conn: &Connection,
@@ -13,7 +17,7 @@ pub(super) fn merge_semantic_revisions(
     allow_secret_redaction: bool,
     report: &mut DurableEventMergeReport,
 ) -> Result<()> {
-    if !mem_core::db::table_exists(incoming, "graph_semantic_edge_revisions")? {
+    if !crate::db::table_exists(incoming, "graph_semantic_edge_revisions")? {
         return Ok(());
     }
     let uid_expr = compatible_uid_expression(incoming, "graph_semantic_edge_revisions")?;

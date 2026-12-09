@@ -1,4 +1,4 @@
-use anyhow::{Result, bail};
+use anyhow::Result;
 
 use crate::args::{ArtifactCommand, ArtifactKindArg};
 use crate::commands::print_json_pretty;
@@ -24,7 +24,7 @@ pub(crate) fn cmd_artifact(app: &App, command: ArtifactCommand) -> Result<()> {
         }
         ArtifactCommand::Show(args) => {
             let Some(manifest) = ArtifactManifest::load(&app.root)? else {
-                bail!("artifact manifest not found");
+                return Err(mem_core::error::not_found("artifact manifest not found"));
             };
             let entry = manifest.find_entry(&args.name)?;
             print_json_pretty(&entry)
@@ -42,7 +42,9 @@ pub(crate) fn cmd_artifact(app: &App, command: ArtifactCommand) -> Result<()> {
                 .as_deref()
                 .is_some_and(|value| value.len() > 256 || value.chars().any(char::is_control))
             {
-                bail!("artifact name exceeds 256 bytes or contains control characters");
+                return Err(mem_core::error::usage(
+                    "artifact name exceeds 256 bytes or contains control characters",
+                ));
             }
             let scope = sanitize_secret_field(&args.scope, "artifact scope", args.redact_secrets)?;
             let scope = scope::resolve_write_scope(&scope)?;
@@ -57,7 +59,9 @@ pub(crate) fn cmd_artifact(app: &App, command: ArtifactCommand) -> Result<()> {
                 .as_deref()
                 .is_some_and(|value| value.len() > 65_536)
             {
-                bail!("artifact description exceeds 65536 bytes");
+                return Err(mem_core::error::usage(
+                    "artifact description exceeds 65536 bytes",
+                ));
             }
             let tags = args
                 .tags
@@ -77,7 +81,9 @@ pub(crate) fn cmd_artifact(app: &App, command: ArtifactCommand) -> Result<()> {
                         .iter()
                         .any(|tag| tag.len() > 1_024 || tag.chars().any(char::is_control))
             }) {
-                bail!("artifact tags exceed resource limits");
+                return Err(mem_core::error::usage(
+                    "artifact tags exceed resource limits",
+                ));
             }
             let artifact_file = validate_artifact_file(&app.root, &path_value)?;
             sanitize_secret_file(&artifact_file, "artifact file", args.redact_secrets)?;
@@ -94,12 +100,13 @@ pub(crate) fn cmd_artifact(app: &App, command: ArtifactCommand) -> Result<()> {
                     force: args.force,
                 },
             )?;
-            mark_graph_dirty_if_store(app)?;
             print_json_pretty(&entry)
         }
         ArtifactCommand::Update(args) => {
             if !args.checksum {
-                bail!("artifact update currently requires --checksum");
+                return Err(mem_core::error::usage(
+                    "artifact update currently requires --checksum",
+                ));
             }
             let manifest = ArtifactManifest::load(&app.root)?
                 .ok_or_else(|| anyhow::anyhow!("artifact manifest not found"))?;
@@ -108,24 +115,13 @@ pub(crate) fn cmd_artifact(app: &App, command: ArtifactCommand) -> Result<()> {
             let artifact_file = validate_artifact_file(&app.root, &existing.record.path)?;
             sanitize_secret_file(&artifact_file, "artifact file", args.redact_secrets)?;
             let entry = update_artifact_checksum(&app.root, &args.name)?;
-            mark_graph_dirty_if_store(app)?;
             print_json_pretty(&entry)
         }
         ArtifactCommand::Remove(args) => {
             let entry = remove_artifact(&app.root, &args.name, args.delete_file)?;
-            mark_graph_dirty_if_store(app)?;
             print_json_pretty(&entry)
         }
     }
-}
-
-fn mark_graph_dirty_if_store(app: &App) -> Result<()> {
-    if app.db_path.exists() {
-        app.require_schema()?;
-        let conn = app.conn()?;
-        mem_core::graph::set_graph_dirty(&conn, true)?;
-    }
-    Ok(())
 }
 
 fn artifact_kind(kind: ArtifactKindArg) -> ArtifactKind {

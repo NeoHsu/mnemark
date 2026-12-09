@@ -49,7 +49,6 @@ pub fn ingest_semantic_edges(
             }
             report.results.push(result);
         }
-        set_graph_dirty(conn, true)?;
         Ok(report)
     })
 }
@@ -59,147 +58,64 @@ fn ingest_one_semantic_edge(
     input: &SemanticEdgeInput,
     options: &GraphIngestOptions,
 ) -> Result<GraphIngestResult> {
-    let mut input = input.clone();
-    input.id = input
-        .id
-        .as_deref()
-        .map(|value| {
-            sanitize_secret_field(value, "semantic edge id", options.allow_secret_redaction)
-        })
-        .transpose()?;
-    input.source = sanitize_secret_field(
-        &input.source,
-        "semantic edge source",
-        options.allow_secret_redaction,
-    )?;
-    input.target = sanitize_secret_field(
-        &input.target,
-        "semantic edge target",
-        options.allow_secret_redaction,
-    )?;
-    input.relation = sanitize_secret_field(
-        &input.relation,
-        "semantic edge relation",
-        options.allow_secret_redaction,
-    )?;
-    input.confidence = sanitize_secret_field(
-        &input.confidence,
-        "semantic edge confidence",
-        options.allow_secret_redaction,
-    )?;
-    let rejected = |reason: String| GraphIngestResult {
-        index,
-        status: "rejected".to_string(),
-        id: input.id.clone(),
-        reason: Some(reason),
-        source: Some(input.source.clone()),
-        target: Some(input.target.clone()),
-        relation: Some(input.relation.clone()),
-        confidence: Some(input.confidence.clone()),
-        edge_status: None,
+    let mut edge = EdgeFields {
+        id: input.id.clone().filter(|id| !id.trim().is_empty()),
+        source: input.source.clone(),
+        target: input.target.clone(),
+        relation: input.relation.clone(),
+        confidence: input.confidence.clone(),
+        evidence: input.evidence.trim().to_string(),
+        rationale: input.rationale.clone(),
+        source_spans: input.source_spans.clone(),
+        tags: input.tags.clone(),
+        valid_until: input.valid_until.clone(),
+    }
+    .redact_secrets(options.allow_secret_redaction)?;
+    if let Err(reason) = edge.validate() {
+        return Ok(rejection(index, &edge, reason));
+    }
+    if unattested_manual(&options.source, options.user_confirmed) {
+        let reason = "source=manual requires explicit user confirmation".to_string();
+        return Ok(rejection(index, &edge, reason));
+    }
+    let Some(source_ref) = normalize_endpoint_for_ingest(conn, &edge.source)? else {
+        let reason = format!("unknown source endpoint: {}", edge.source);
+        return Ok(rejection(index, &edge, reason));
     };
-
-    if !SEMANTIC_RELATIONS.contains(&input.relation.as_str()) {
-        return Ok(rejected(format!(
-            "relation is not allowlisted: {}",
-            input.relation
-        )));
-    }
-    if !matches!(
-        input.confidence.as_str(),
-        "EXTRACTED" | "INFERRED" | "AMBIGUOUS"
-    ) {
-        return Ok(rejected(format!(
-            "invalid confidence: {}",
-            input.confidence
-        )));
-    }
-    if options.source == "manual" && !options.user_confirmed {
-        return Ok(rejected(
-            "source=manual requires explicit user confirmation".to_string(),
-        ));
-    }
-    let evidence = sanitize_secret_field(
-        input.evidence.trim(),
-        "semantic edge evidence",
-        options.allow_secret_redaction,
-    )?;
-    if evidence.trim().is_empty() {
-        return Ok(rejected("evidence is required".to_string()));
-    }
-    if evidence.chars().count() > 20_000 {
-        return Ok(rejected("evidence exceeds 20000 characters".to_string()));
-    }
-    let rationale = input
-        .rationale
-        .as_deref()
-        .map(|value| {
-            sanitize_secret_field(
-                value,
-                "semantic edge rationale",
-                options.allow_secret_redaction,
-            )
-        })
-        .transpose()?;
-    if rationale
-        .as_deref()
-        .is_some_and(|value| value.chars().count() > 10_000)
-    {
-        return Ok(rejected("rationale exceeds 10000 characters".to_string()));
-    }
-    let source_spans = sanitize_json_secrets(
-        &input.source_spans,
-        "semantic edge source_spans",
-        options.allow_secret_redaction,
-    )?;
-    let source_spans = normalized_json_array(&source_spans).map_err(error::usage)?;
-    let tags = sanitize_json_secrets(
-        &input.tags,
-        "semantic edge tags",
-        options.allow_secret_redaction,
-    )?;
-    let tags = normalized_string_array(&tags).map_err(error::usage)?;
-    let valid_until = input
-        .valid_until
-        .as_deref()
-        .map(normalize_rfc3339)
-        .transpose()?;
-    if source_spans.to_string().len() > 100_000 {
-        return Ok(rejected("source_spans exceeds 100000 bytes".to_string()));
-    }
-    if tags.as_array().is_some_and(|values| values.len() > 100) {
-        return Ok(rejected("tags cannot exceed 100 entries".to_string()));
-    }
-    let Some(source_ref) = normalize_endpoint_for_ingest(conn, &input.source)? else {
-        return Ok(rejected(format!(
-            "unknown source endpoint: {}",
-            input.source
-        )));
+    let Some(target_ref) = normalize_endpoint_for_ingest(conn, &edge.target)? else {
+        let reason = format!("unknown target endpoint: {}", edge.target);
+        return Ok(rejection(index, &edge, reason));
     };
-    let Some(target_ref) = normalize_endpoint_for_ingest(conn, &input.target)? else {
-        return Ok(rejected(format!(
-            "unknown target endpoint: {}",
-            input.target
-        )));
-    };
+    let endpoints = (source_ref.as_str(), target_ref.as_str());
+    let result =
+        |status: &str, id: String, reason: Option<String>, edge_status: &str| GraphIngestResult {
+            index,
+            status: status.to_string(),
+            id: Some(id),
+            reason,
+            source: Some(endpoints.0.to_string()),
+            target: Some(endpoints.1.to_string()),
+            relation: Some(edge.relation.clone()),
+            confidence: Some(edge.confidence.clone()),
+            edge_status: Some(edge_status.to_string()),
+        };
 
     let cross_scope = semantic_edge_crosses_project_scopes(conn, &source_ref, &target_ref)?;
-    let mut edge_status = match input.confidence.as_str() {
-        "AMBIGUOUS" => "pending",
-        "INFERRED" if options.pending_inferred => "pending",
-        _ => "active",
+    let mut edge_status = if requires_review(&edge.confidence, &options.source, cross_scope, false)
+        || (edge.confidence == "INFERRED" && options.pending_inferred)
+    {
+        "pending"
+    } else {
+        "active"
     };
-    if cross_scope && options.source != "manual" {
-        edge_status = "pending";
-    }
 
-    let id = match input.id.as_deref().filter(|id| !id.trim().is_empty()) {
-        Some(id) => validate_semantic_edge_id(id).map_err(error::usage)?,
+    let id = match edge.id.clone() {
+        Some(id) => id,
         None => format!(
             "sem_{}",
             stable_hash_hex(&format!(
                 "{}\0{}\0{}\0{}",
-                source_ref, target_ref, input.relation, evidence
+                source_ref, target_ref, edge.relation, edge.evidence
             ))
         ),
     };
@@ -214,19 +130,14 @@ fn ingest_one_semantic_edge(
         None
     };
     if let Some(existing) = existing_by_id.as_ref()
-        && source_priority(&options.source) < source_priority(&existing.source)
+        && lower_trust(&options.source, &existing.source)
     {
-        return Ok(GraphIngestResult {
-            index,
-            status: "rejected".to_string(),
-            id: Some(id),
-            reason: Some("lower_trust_source_cannot_overwrite".to_string()),
-            source: Some(source_ref),
-            target: Some(target_ref),
-            relation: Some(input.relation.clone()),
-            confidence: Some(input.confidence.clone()),
-            edge_status: Some(edge_status.to_string()),
-        });
+        return Ok(result(
+            "rejected",
+            id,
+            Some("lower_trust_source_cannot_overwrite".to_string()),
+            edge_status,
+        ));
     }
 
     if existing_by_id.is_none()
@@ -234,47 +145,35 @@ fn ingest_one_semantic_edge(
             conn,
             &source_ref,
             &target_ref,
-            &input.relation,
-            &input.confidence,
+            &edge.relation,
+            &edge.confidence,
             edge_status,
-            &evidence,
-            valid_until.as_deref(),
+            &edge.evidence,
+            edge.valid_until.as_deref(),
         )?
     {
-        return Ok(GraphIngestResult {
-            index,
-            status: "unchanged".to_string(),
-            id: Some(existing_id),
-            reason: None,
-            source: Some(source_ref),
-            target: Some(target_ref),
-            relation: Some(input.relation.clone()),
-            confidence: Some(input.confidence.clone()),
-            edge_status: Some(edge_status.to_string()),
-        });
+        return Ok(result("unchanged", existing_id, None, edge_status));
     }
 
     let logical_conflict = if existing_by_id.is_none() {
-        semantic_edge_by_logical_key(conn, &source_ref, &target_ref, &input.relation)?
+        semantic_edge_by_logical_key(conn, &source_ref, &target_ref, &edge.relation)?
     } else {
         None
     };
     if let Some(existing) = logical_conflict.as_ref() {
-        if source_priority(&options.source) < source_priority(&existing.source) {
-            return Ok(GraphIngestResult {
-                index,
-                status: "rejected".to_string(),
-                id: Some(id),
-                reason: Some("lower_trust_source_cannot_override_logical_edge".to_string()),
-                source: Some(source_ref),
-                target: Some(target_ref),
-                relation: Some(input.relation.clone()),
-                confidence: Some(input.confidence.clone()),
-                edge_status: Some("pending".to_string()),
-            });
+        if lower_trust(&options.source, &existing.source) {
+            return Ok(result(
+                "rejected",
+                id,
+                Some("lower_trust_source_cannot_override_logical_edge".to_string()),
+                "pending",
+            ));
         }
         edge_status = "pending";
     }
+    let conflict_reason = logical_conflict
+        .as_ref()
+        .map(|_| "logical_edge_conflict_pending_review".to_string());
 
     let previous_ambiguity_id = existing_by_id
         .as_ref()
@@ -282,7 +181,7 @@ fn ingest_one_semantic_edge(
     let ambiguity_id = if edge_status == "pending" {
         Some(ensure_pending_edge_ambiguity(
             conn,
-            &input,
+            &edge,
             &source_ref,
             &target_ref,
             previous_ambiguity_id,
@@ -305,6 +204,23 @@ fn ingest_one_semantic_edge(
         previous_ambiguity_id
     };
 
+    let values = params![
+        source_ref,
+        target_ref,
+        edge.relation,
+        edge.confidence,
+        edge_status,
+        edge.evidence,
+        edge.rationale,
+        edge.source_spans.to_string(),
+        edge.tags.to_string(),
+        generated_by_for_source(&options.source),
+        options.source,
+        user_confirmed_at,
+        edge.valid_until,
+        ambiguity_id,
+        id,
+    ];
     if existing_by_id.is_some() {
         let changed = conn.execute(
             "UPDATE graph_semantic_edges
@@ -322,80 +238,40 @@ fn ingest_one_semantic_edge(
                         AND COALESCE(user_confirmed_at, '') = COALESCE(?12, '')
                         AND COALESCE(valid_until, '') = COALESCE(?13, '')
                         AND COALESCE(ambiguity_id, -1) = COALESCE(?14, -1))",
-            params![
-                source_ref,
-                target_ref,
-                input.relation,
-                input.confidence,
-                edge_status,
-                evidence,
-                rationale,
-                source_spans.to_string(),
-                tags.to_string(),
-                generated_by_for_source(&options.source),
-                options.source,
-                user_confirmed_at,
-                valid_until,
-                ambiguity_id,
-                id,
-            ],
+            values,
         )?;
         if changed > 0 {
             log_semantic_edge_revision(conn, &id, "update")?;
         }
-        return Ok(GraphIngestResult {
-            index,
-            status: if changed == 0 { "unchanged" } else { "updated" }.to_string(),
-            id: Some(id),
-            reason: logical_conflict
-                .as_ref()
-                .map(|_| "logical_edge_conflict_pending_review".to_string()),
-            source: Some(source_ref),
-            target: Some(target_ref),
-            relation: Some(input.relation.clone()),
-            confidence: Some(input.confidence.clone()),
-            edge_status: Some(edge_status.to_string()),
-        });
+        let status = if changed == 0 { "unchanged" } else { "updated" };
+        return Ok(result(status, id, conflict_reason, edge_status));
     }
 
     conn.execute(
         "INSERT INTO graph_semantic_edges
-         (id, source_ref, target_ref, relation, confidence, status, evidence,
+         (source_ref, target_ref, relation, confidence, status, evidence,
           rationale, source_spans, tags, generated_by, source, user_confirmed_at,
-          valid_until, ambiguity_id)
+          valid_until, ambiguity_id, id)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-        params![
-            id,
-            source_ref,
-            target_ref,
-            input.relation,
-            input.confidence,
-            edge_status,
-            evidence,
-            rationale,
-            source_spans.to_string(),
-            tags.to_string(),
-            generated_by_for_source(&options.source),
-            options.source,
-            user_confirmed_at,
-            valid_until,
-            ambiguity_id,
-        ],
+        values,
     )?;
     log_semantic_edge_revision(conn, &id, "ingest")?;
-    Ok(GraphIngestResult {
+    Ok(result("inserted", id, conflict_reason, edge_status))
+}
+
+/// The result for an edge rejected before its endpoints resolved.
+fn rejection(index: usize, edge: &EdgeFields, reason: String) -> GraphIngestResult {
+    GraphIngestResult {
         index,
-        status: "inserted".to_string(),
-        id: Some(id),
-        reason: logical_conflict
-            .as_ref()
-            .map(|_| "logical_edge_conflict_pending_review".to_string()),
-        source: Some(source_ref),
-        target: Some(target_ref),
-        relation: Some(input.relation.clone()),
-        confidence: Some(input.confidence.clone()),
-        edge_status: Some(edge_status.to_string()),
-    })
+        status: "rejected".to_string(),
+        id: edge.id.clone(),
+        reason: Some(reason),
+        source: Some(edge.source.clone()),
+        target: Some(edge.target.clone()),
+        relation: Some(edge.relation.clone()),
+        confidence: Some(edge.confidence.clone()),
+        edge_status: None,
+    }
 }
 
 fn normalize_endpoint_for_ingest(conn: &Connection, reference: &str) -> Result<Option<String>> {

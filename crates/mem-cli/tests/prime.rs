@@ -106,6 +106,34 @@ fn prime_sql_ranking_preserves_scope_and_source_priority() {
 }
 
 #[test]
+fn prime_ranking_ignores_access_counts() {
+    let store = TestRuntimeStore::new("prime-access-ranking");
+    store.run(&["init"]);
+    for (name, word) in [("older_rank", "zircon"), ("newer_rank", "basalt")] {
+        store.run(&[
+            "save",
+            "--type",
+            "feedback",
+            "--name",
+            name,
+            "--content",
+            &format!("Trigger: {word} work. Action: check {word}. Why: {word} breaks."),
+            "--force",
+        ]);
+    }
+    // Only `query --touch` counts an access, so a count says little about
+    // use; it must not lift an older memory above a newer one.
+    for _ in 0..3 {
+        store.run(&["query", "zircon", "--touch"]);
+    }
+
+    let output = store.run(&["prime", "--per-section", "2"]);
+    let newer = output.find("newer_rank").expect("newer memory");
+    let older = output.find("older_rank").expect("older memory");
+    assert!(newer < older, "prime: {output}");
+}
+
+#[test]
 fn prime_escapes_delimiters_and_control_lines_from_stored_data() {
     let store = TestRuntimeStore::new("prime-delimiter-safety");
     store.run(&["init"]);
@@ -287,4 +315,307 @@ fn prime_json_format_parses() {
         parsed["sections"]["preference"][0]["name"],
         "reply_language"
     );
+}
+
+/// Twenty Trigger / Action / Why memories: more than the default budget can
+/// show in full.
+fn seed_structured_memories(store: &TestRuntimeStore) -> Vec<String> {
+    let types = [
+        "user",
+        "feedback",
+        "feedback",
+        "feedback",
+        "feedback",
+        "feedback",
+        "feedback",
+        "feedback",
+        "feedback",
+        "preference",
+        "preference",
+        "preference",
+        "preference",
+        "preference",
+        "preference",
+        "preference",
+        "preference",
+        "project",
+        "project",
+        "project",
+    ];
+    let mut names = Vec::new();
+    for (index, memory_type) in types.iter().enumerate() {
+        let name = format!("memory_{index:02}_{memory_type}");
+        let content = format!(
+            "Trigger: situation number {index} arises while working on the repository and the \
+             agent has to decide what to do next. Action: perform the distinctive step-{index:02} \
+             procedure exactly as agreed, then record the outcome in the session notes. Why: \
+             reason {index} was confirmed by the user after an incident and must not be forgotten."
+        );
+        store.run(&[
+            "save",
+            "--type",
+            memory_type,
+            "--name",
+            &name,
+            "--content",
+            &content,
+            "--force",
+        ]);
+        names.push(name);
+    }
+    names
+}
+
+/// Name and content of each entry line in a text prime block.
+fn primed_entries(output: &str) -> Vec<(String, String)> {
+    output
+        .lines()
+        .filter_map(|line| line.strip_prefix("- "))
+        .filter_map(|line| {
+            let (head, content) = line.split_once(" :: ")?;
+            Some((head.split(' ').next()?.to_string(), content.to_string()))
+        })
+        .collect()
+}
+
+#[test]
+fn prime_keeps_the_action_of_every_shown_entry() {
+    let store = TestRuntimeStore::new("prime-action");
+    store.run(&["init"]);
+    let names = seed_structured_memories(&store);
+
+    let output = store.run(&["prime", "--scope", "global"]);
+    assert!(output.chars().count() <= 4000, "{}", output.chars().count());
+    let entries = primed_entries(&output);
+    assert!(entries.len() >= 10, "shown entries: {}", entries.len());
+    for (name, content) in &entries {
+        let index = &name["memory_".len().."memory_00".len()];
+        assert!(
+            content.contains(&format!("Action: perform the distinctive step-{index}")),
+            "{name} lost its action: {content}"
+        );
+        assert!(
+            content.starts_with("Trigger: situation number"),
+            "{name}: {content}"
+        );
+        assert!(content.ends_with('…'), "{name}: {content}");
+    }
+
+    // Every memory is shown, named, or counted; none disappears silently.
+    let not_shown = output
+        .lines()
+        .find_map(|line| line.strip_prefix("[not shown] load with `mem show <name>`: "))
+        .expect("not shown line");
+    let (listed, uncounted) = match not_shown.rsplit_once(", and ") {
+        Some((listed, more)) => (
+            listed,
+            more.strip_suffix(" more")
+                .expect("more suffix")
+                .parse::<usize>()
+                .expect("more count"),
+        ),
+        None => (not_shown, 0),
+    };
+    let listed = listed.split(", ").collect::<Vec<_>>();
+    assert_eq!(entries.len() + listed.len() + uncounted, names.len());
+    for name in &listed {
+        assert!(
+            names.iter().any(|known| known == name),
+            "unknown name {name}"
+        );
+        assert!(!entries.iter().any(|(shown, _)| shown == name));
+    }
+    // The highest-priority entries are the ones that keep their content.
+    assert_eq!(entries[0].0, "memory_00_user");
+    assert!(output.contains("load it or a [not shown] name in full with `mem show <name>`"));
+
+    // The names it lists resolve to the complete record.
+    let shown: serde_json::Value =
+        serde_json::from_str(&store.run(&["show", listed[0], "--scope", "global"]))
+            .expect("show json");
+    let content = shown[0]["content"].as_str().expect("content");
+    assert!(content.contains("Why: reason"));
+    assert!(content.contains("record the outcome in the session notes"));
+}
+
+#[test]
+fn prime_shows_every_entry_in_full_when_the_budget_allows() {
+    let store = TestRuntimeStore::new("prime-full");
+    store.run(&["init"]);
+    let names = seed_structured_memories(&store);
+
+    let output = store.run(&["prime", "--scope", "global", "--budget", "20000"]);
+    let entries = primed_entries(&output);
+    assert_eq!(entries.len(), names.len());
+    for (name, content) in &entries {
+        assert!(content.contains("Why: reason"), "{name}: {content}");
+        assert!(!content.ends_with('…'), "{name}: {content}");
+    }
+    assert!(!output.contains("[not shown]"));
+    assert!(!output.contains("mem show"));
+}
+
+#[test]
+fn prime_prefers_fewer_complete_entries_over_many_clipped_ones() {
+    let store = TestRuntimeStore::new("prime-count-first");
+    store.run(&["init"]);
+    let names = seed_structured_memories(&store);
+
+    let roomy = primed_entries(&store.run(&["prime", "--scope", "global", "--budget", "4000"]));
+    let tight = primed_entries(&store.run(&["prime", "--scope", "global", "--budget", "2500"]));
+    assert!(tight.len() < roomy.len());
+    assert!(!tight.is_empty());
+    // Both keep the same width per entry; only the count differs.
+    assert_eq!(tight[0].1, roomy[0].1);
+    assert!(roomy.len() < names.len());
+
+    let tiny = store.run(&["prime", "--scope", "global", "--budget", "1100"]);
+    assert!(tiny.chars().count() <= 1100);
+    assert!(tiny.contains("[not shown]"), "{tiny}");
+}
+
+#[test]
+fn prime_json_marks_truncated_entries_and_names_the_rest() {
+    let store = TestRuntimeStore::new("prime-json-not-shown");
+    store.run(&["init"]);
+    let names = seed_structured_memories(&store);
+
+    let output = store.run(&["prime", "--scope", "global", "--format", "json"]);
+    assert!(output.chars().count() <= 4000);
+    let parsed: serde_json::Value = serde_json::from_str(&output).expect("prime json");
+    let shown = parsed["sections"]
+        .as_object()
+        .expect("sections")
+        .values()
+        .flat_map(|entries| entries.as_array().expect("entries").iter())
+        .collect::<Vec<_>>();
+    assert!(!shown.is_empty());
+    for entry in &shown {
+        assert_eq!(entry["truncated"], true);
+        assert!(
+            entry["content"]
+                .as_str()
+                .expect("content")
+                .contains("Action: perform the distinctive step-")
+        );
+    }
+    let not_shown = &parsed["not_shown"];
+    assert_eq!(
+        not_shown["count"].as_u64().expect("count") as usize,
+        names.len() - shown.len()
+    );
+    for named in not_shown["names"].as_array().expect("names") {
+        assert!(
+            names
+                .iter()
+                .any(|name| name == named["name"].as_str().expect("name"))
+        );
+        assert!(named["type"].is_string());
+        assert_eq!(named["scope"], "global");
+    }
+
+    let roomy: serde_json::Value = serde_json::from_str(&store.run(&[
+        "prime", "--scope", "global", "--format", "json", "--budget", "40000",
+    ]))
+    .expect("prime json");
+    assert!(roomy.get("not_shown").is_none());
+    assert_eq!(roomy["sections"]["user"][0]["truncated"], false);
+}
+
+#[test]
+fn show_prints_complete_records_and_reports_unknown_names() {
+    let store = TestRuntimeStore::new("show-records");
+    store.run(&["init"]);
+    let long = format!(
+        "Trigger: replies. Action: {} Why: explicit preference.",
+        "answer concisely and precisely. ".repeat(20)
+    );
+    store.run(&[
+        "save",
+        "--type",
+        "preference",
+        "--name",
+        "concise_answers",
+        "--tags",
+        "[\"style:concise\"]",
+        "--content",
+        &long,
+        "--force",
+    ]);
+    store.run(&[
+        "save",
+        "--type",
+        "project",
+        "--name",
+        "release_owner",
+        "--scope",
+        "project:example/app",
+        "--content",
+        "release owner is alice",
+        "--force",
+    ]);
+
+    let both: serde_json::Value = serde_json::from_str(&store.run(&[
+        "--read-only",
+        "show",
+        "release_owner",
+        "concise_answers",
+        "release_owner",
+        "--scope",
+        "project:example/app",
+    ]))
+    .unwrap_or_else(|error| panic!("show json: {error}"));
+    let both = both.as_array().expect("rows");
+    assert_eq!(both.len(), 2, "a repeated name is printed once");
+    assert_eq!(both[0]["name"], "release_owner");
+    assert_eq!(both[0]["scope"], "project:example/app");
+    assert_eq!(both[1]["name"], "concise_answers");
+
+    let global: serde_json::Value = serde_json::from_str(&store.run(&[
+        "show",
+        "concise_answers",
+        "concise_answers",
+        "--scope",
+        "global",
+    ]))
+    .expect("show json");
+    let global = global.as_array().expect("rows");
+    assert_eq!(global.len(), 1);
+    assert_eq!(global[0]["content"], long.trim());
+    assert_eq!(global[0]["access_count"], 0);
+
+    let id = both[0]["id"].as_str().expect("id");
+    let text = store.run(&[
+        "show",
+        &format!("id:{id}"),
+        "concise_answers",
+        "--scope",
+        "global",
+        "--format",
+        "text",
+    ]);
+    assert!(text.starts_with(
+        "release_owner [project] scope=project:example/app confidence=medium source=agent version=1\n"
+    ));
+    assert!(text.contains("\n---\nconcise_answers [preference] scope=global"));
+    assert!(text.contains("tags: style:concise\n"));
+    assert!(text.trim_end().ends_with("Why: explicit preference."));
+
+    let missing = store.run_fail(&["--json-errors", "show", "concise_answers", "no_such_memory"]);
+    let error: serde_json::Value = serde_json::from_str(missing.trim()).expect("json error");
+    assert_eq!(error["code"], "not_found");
+    assert_eq!(error["exit_code"], 4);
+    assert!(
+        error["message"]
+            .as_str()
+            .expect("message")
+            .contains("no_such_memory")
+    );
+
+    // Showing a memory is not a use of it: nothing is written.
+    let after: serde_json::Value =
+        serde_json::from_str(&store.run(&["show", "concise_answers", "--scope", "global"]))
+            .expect("show json");
+    assert_eq!(after[0]["access_count"], 0);
+    assert!(after[0]["last_accessed_at"].is_null());
 }

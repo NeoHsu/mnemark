@@ -1,20 +1,12 @@
 use std::collections::HashMap;
 
+use mem_core::retrieval::{LexicalMatch, QueryTerms, RetrievalScore, score_candidates};
+
 use super::*;
 
 const QUERY_CANDIDATE_FLOOR: usize = 200;
 const QUERY_CANDIDATE_MULTIPLIER: usize = 10;
 const QUERY_CANDIDATE_MAX_CONFIG: usize = 100_000;
-
-#[derive(Debug, Clone, Serialize)]
-struct RetrievalScore {
-    total: f64,
-    lexical: f64,
-    source_trust: f64,
-    confidence: f64,
-    scope_specificity: f64,
-    recency: f64,
-}
 
 #[derive(Serialize)]
 struct ExplainedMemory<'a> {
@@ -30,7 +22,9 @@ pub(crate) fn cmd_query(app: &App, args: QueryArgs) -> Result<()> {
         .as_deref()
         .is_some_and(|query| query.chars().count() > 1_000)
     {
-        bail!("query cannot exceed 1000 characters");
+        return Err(mem_core::error::usage(
+            "query cannot exceed 1000 characters",
+        ));
     }
     let writes_store = (args.touch && !args.no_touch) || args.repair_index;
     let conn = if writes_store {
@@ -45,12 +39,14 @@ pub(crate) fn cmd_query(app: &App, args: QueryArgs) -> Result<()> {
     let candidate_hard_limit = app.config.query_candidate_limit();
     if args.query.is_some() {
         if !(QUERY_CANDIDATE_FLOOR..=QUERY_CANDIDATE_MAX_CONFIG).contains(&candidate_hard_limit) {
-            bail!(
+            return Err(mem_core::error::usage(format!(
                 "query candidate_limit must be between {QUERY_CANDIDATE_FLOOR} and {QUERY_CANDIDATE_MAX_CONFIG}"
-            );
+            )));
         }
         if limit > candidate_hard_limit {
-            bail!("query --limit cannot exceed {candidate_hard_limit}");
+            return Err(mem_core::error::usage(format!(
+                "query --limit cannot exceed {candidate_hard_limit}"
+            )));
         }
     }
     let scope = args
@@ -74,15 +70,6 @@ pub(crate) fn cmd_query(app: &App, args: QueryArgs) -> Result<()> {
     };
 
     let (mut memories, lexical_scores) = if let Some(query) = args.query.as_deref() {
-        if memory_index::is_stale(app) {
-            if args.repair_index {
-                memory_index::repair_stale(app)?;
-            } else {
-                bail!(
-                    "search index is stale; run `mem reindex` or retry with `mem query --repair-index ...`"
-                );
-            }
-        }
         bounded_search_candidates(
             app,
             &conn,
@@ -93,21 +80,31 @@ pub(crate) fn cmd_query(app: &App, args: QueryArgs) -> Result<()> {
             scope_filter.as_deref(),
         )?
     } else {
+        // Without text the final order is known here, so only the rows
+        // that will be shown are read.
+        let order = match args.sort {
+            SortMode::AccessCount => mem_core::db::MemoryListOrder::MostAccessed,
+            SortMode::Relevance | SortMode::Time => mem_core::db::MemoryListOrder::Newest,
+        };
         (
             mem_core::db::list_memories_filtered(
                 &conn,
-                args.include_superseded,
-                args.r#type.as_deref(),
-                args.tags.as_deref(),
-                scope_filter.as_deref(),
-                args.expired,
+                &mem_core::db::MemoryListFilter {
+                    include_superseded: args.include_superseded,
+                    memory_type: args.r#type.as_deref(),
+                    tag: args.tags.as_deref(),
+                    scopes: scope_filter.as_deref(),
+                    expired: args.expired,
+                    order,
+                    limit: Some(limit),
+                },
             )?,
             HashMap::new(),
         )
     };
 
-    let retrieval_scores = if args.query.is_some() {
-        deterministic_retrieval_scores(&memories, &lexical_scores, scope_filter.as_deref())
+    let mut retrieval_scores = if args.query.is_some() {
+        score_candidates(&memories, &lexical_scores, scope_filter.as_deref())
     } else {
         HashMap::new()
     };
@@ -135,29 +132,36 @@ pub(crate) fn cmd_query(app: &App, args: QueryArgs) -> Result<()> {
     }
     memories.truncate(limit);
 
-    // P4: wrap all access_count updates in a single transaction instead of
-    // individual UPDATE statements in a loop.
+    // Access is recorded only when asked. It is telemetry that no derived view
+    // reads, so the index stays current.
     if args.touch && !args.no_touch && !memories.is_empty() {
-        let now = now();
-        let ids_list: Vec<&str> = memories.iter().map(|m| m.id.as_str()).collect();
-        let placeholders = placeholders(ids_list.len());
-        let sql = format!(
-            "UPDATE memories SET access_count = access_count + 1, last_accessed_at = ? WHERE id IN ({placeholders})",
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let mut bind_params: Vec<&dyn rusqlite::types::ToSql> = vec![&now];
-        for id in &ids_list {
-            bind_params.push(id);
-        }
-        stmt.execute(bind_params.as_slice())?;
+        let ids = memories.iter().map(|m| m.id.as_str()).collect::<Vec<_>>();
+        mem_core::memory_domain::record_access(&conn, &ids, &now())?;
     }
 
     if args.explain_score {
         if args.query.is_none() {
-            bail!("--explain-score requires a search query");
+            return Err(mem_core::error::usage(
+                "--explain-score requires a search query",
+            ));
         }
         if !matches!(args.format, OutputFormat::Json) {
-            bail!("--explain-score requires --format json");
+            return Err(mem_core::error::usage(
+                "--explain-score requires --format json",
+            ));
+        }
+        // Coverage compares terms one to one, which fuzzy and raw queries
+        // do not do, so it is reported for plain text queries only.
+        if let Some(query) = args.query.as_deref()
+            && !args.fuzzy
+            && !args.raw_query
+        {
+            let mut query_terms = QueryTerms::new(query)?;
+            for memory in &memories {
+                if let Some(score) = retrieval_scores.get_mut(&memory.id) {
+                    score.term_coverage = query_terms.coverage(memory);
+                }
+            }
         }
         let explained = memories
             .iter()
@@ -190,7 +194,7 @@ fn bounded_search_candidates(
     result_limit: usize,
     candidate_hard_limit: usize,
     scope_filter: Option<&[&str]>,
-) -> Result<(Vec<Memory>, HashMap<String, f64>)> {
+) -> Result<(Vec<Memory>, HashMap<String, LexicalMatch>)> {
     if result_limit == 0 {
         return Ok((Vec::new(), HashMap::new()));
     }
@@ -216,7 +220,8 @@ fn bounded_search_candidates(
 
     loop {
         let hits = memory_index::search_hits(
-            app,
+            conn,
+            &app.index_path,
             query,
             args.fuzzy,
             args.raw_query,
@@ -227,7 +232,15 @@ fn bounded_search_candidates(
         let ids = hits.iter().map(|hit| hit.id.clone()).collect::<Vec<_>>();
         let lexical_scores = hits
             .iter()
-            .map(|hit| (hit.id.clone(), hit.score))
+            .map(|hit| {
+                (
+                    hit.id.clone(),
+                    LexicalMatch {
+                        normalized: hit.score,
+                        raw: hit.raw_score,
+                    },
+                )
+            })
             .collect::<HashMap<_, _>>();
         let mut by_id = memories_by_ids(conn, &ids)?;
         let mut rows = ids
@@ -251,75 +264,6 @@ fn initial_candidate_limit(result_limit: usize, maximum: usize) -> usize {
         .saturating_mul(QUERY_CANDIDATE_MULTIPLIER)
         .max(QUERY_CANDIDATE_FLOOR)
         .min(maximum)
-}
-
-fn deterministic_retrieval_scores(
-    memories: &[Memory],
-    lexical_scores: &HashMap<String, f64>,
-    scope_filter: Option<&[&str]>,
-) -> HashMap<String, RetrievalScore> {
-    let max_lexical = memories
-        .iter()
-        .filter_map(|memory| lexical_scores.get(&memory.id).copied())
-        .filter(|score| score.is_finite())
-        .fold(0.0_f64, f64::max);
-    memories
-        .iter()
-        .map(|memory| {
-            let lexical = lexical_scores
-                .get(&memory.id)
-                .copied()
-                .filter(|score| score.is_finite())
-                .unwrap_or_default();
-            let lexical = if max_lexical > 0.0 {
-                (lexical / max_lexical).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let source_trust = f64::from(source_priority(&memory.source)) / 4.0;
-            let confidence = match memory.confidence.as_str() {
-                "high" => 1.0,
-                "medium" => 0.6,
-                "low" => 0.2,
-                _ => 0.0,
-            };
-            let scope_specificity = match scope_filter {
-                Some(_) if memory.scope == "global" => 0.6,
-                Some(scopes) if scopes.contains(&memory.scope.as_str()) => 1.0,
-                Some(_) => 0.0,
-                None => 0.5,
-            };
-            let recency = recency_score(&memory.updated_at);
-            let total = lexical * 0.72
-                + source_trust * 0.12
-                + confidence * 0.08
-                + scope_specificity * 0.05
-                + recency * 0.03;
-            (
-                memory.id.clone(),
-                RetrievalScore {
-                    total: round_score(total),
-                    lexical: round_score(lexical),
-                    source_trust: round_score(source_trust),
-                    confidence: round_score(confidence),
-                    scope_specificity: round_score(scope_specificity),
-                    recency: round_score(recency),
-                },
-            )
-        })
-        .collect()
-}
-
-fn recency_score(timestamp: &str) -> f64 {
-    let Some(age_seconds) = seconds_since(timestamp) else {
-        return 0.0;
-    };
-    let age_days = age_seconds.max(0) as f64 / 86_400.0;
-    1.0 / (1.0 + age_days / 30.0)
-}
-
-fn round_score(score: f64) -> f64 {
-    (score * 1_000_000.0).round() / 1_000_000.0
 }
 
 fn passes_filters(
@@ -355,17 +299,6 @@ fn passes_filters(
         return false;
     }
     true
-}
-
-fn placeholders(count: usize) -> String {
-    let mut output = String::with_capacity(count.saturating_mul(3));
-    for index in 0..count {
-        if index > 0 {
-            output.push_str(", ");
-        }
-        output.push('?');
-    }
-    output
 }
 
 fn render_memory_table(memories: &[mem_core::db::Memory]) -> String {

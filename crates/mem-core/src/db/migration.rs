@@ -1,6 +1,29 @@
 use super::*;
 use crate::error;
-use crate::graph::{GRAPH_DIRTY_KEY, GRAPH_SCHEMA_VERSION, GRAPH_SCHEMA_VERSION_KEY};
+
+use super::revision::{install_revision_tracking, revision_tracking_missing};
+
+/// Event tables whose `uid` must be unique, with the index name a migration
+/// creates when the column was added by `ALTER TABLE` and so has no
+/// constraint of its own.
+const UID_INDEXES: &[(&str, &str)] = &[
+    ("ambiguities", "idx_ambiguities_uid"),
+    ("changelog", "idx_changelog_uid"),
+    ("workflow_runs", "idx_workflow_runs_uid"),
+    (
+        "graph_semantic_edge_revisions",
+        "idx_graph_semantic_revisions_uid",
+    ),
+];
+
+/// Derived state that schema v5 kept in `memory.db`. It now lives in the
+/// derived-state directory, where `git` and bundles do not carry it.
+const LEGACY_DERIVED_METADATA_KEYS: &[&str] = &[
+    "graph_dirty",
+    "graph_last_rebuilt_at",
+    "graph_schema_version",
+    "index_dirty",
+];
 
 pub fn migrate_schema(conn: &Connection) -> Result<()> {
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -24,6 +47,7 @@ pub fn migrate_schema(conn: &Connection) -> Result<()> {
     } else {
         repair_v5_compatibility(conn)?;
     }
+    move_derived_state_out_v6(conn)?;
     // Setting user_version rewrites the database header even when the value
     // is unchanged, which dirties memory.db byte-wise on every command and
     // would turn each `mem sync` into a spurious commit. Only write on upgrade.
@@ -155,45 +179,6 @@ fn migrate_graph_v4(conn: &Connection) -> Result<()> {
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP
         );
 
-        CREATE TABLE IF NOT EXISTS graph_nodes (
-            id TEXT PRIMARY KEY,
-            kind TEXT NOT NULL,
-            label TEXT NOT NULL,
-            ref_table TEXT,
-            ref_id TEXT,
-            scope TEXT,
-            metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata) AND json_type(metadata) = 'object'),
-            origin TEXT NOT NULL CHECK (origin IN ('deterministic', 'semantic')),
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        );
-
-        CREATE TABLE IF NOT EXISTS graph_edges (
-            id TEXT PRIMARY KEY,
-            source_node_id TEXT NOT NULL,
-            target_node_id TEXT NOT NULL,
-            relation TEXT NOT NULL,
-            confidence TEXT NOT NULL CHECK (confidence IN ('EXTRACTED', 'INFERRED', 'AMBIGUOUS')),
-            status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending', 'rejected', 'superseded')),
-            evidence TEXT,
-            source_ref TEXT,
-            scope TEXT,
-            weight REAL NOT NULL DEFAULT 1.0,
-            origin TEXT NOT NULL CHECK (origin IN ('deterministic', 'semantic')),
-            metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata) AND json_type(metadata) = 'object'),
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY(source_node_id) REFERENCES graph_nodes(id),
-            FOREIGN KEY(target_node_id) REFERENCES graph_nodes(id)
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_graph_nodes_kind ON graph_nodes(kind);
-        CREATE INDEX IF NOT EXISTS idx_graph_nodes_label ON graph_nodes(label);
-        CREATE INDEX IF NOT EXISTS idx_graph_edges_source ON graph_edges(source_node_id);
-        CREATE INDEX IF NOT EXISTS idx_graph_edges_target ON graph_edges(target_node_id);
-        CREATE INDEX IF NOT EXISTS idx_graph_edges_relation ON graph_edges(relation);
-        CREATE INDEX IF NOT EXISTS idx_graph_edges_status ON graph_edges(status);
-        CREATE INDEX IF NOT EXISTS idx_graph_edges_confidence ON graph_edges(confidence);
         CREATE INDEX IF NOT EXISTS idx_graph_semantic_edges_status ON graph_semantic_edges(status);
         CREATE INDEX IF NOT EXISTS idx_graph_semantic_edges_source ON graph_semantic_edges(source_ref);
         CREATE INDEX IF NOT EXISTS idx_graph_semantic_edges_target ON graph_semantic_edges(target_ref);
@@ -202,18 +187,6 @@ fn migrate_graph_v4(conn: &Connection) -> Result<()> {
         CREATE INDEX IF NOT EXISTS idx_graph_semantic_revisions_edge ON graph_semantic_edge_revisions(edge_id, version);",
     )
     .context("create graph tables")?;
-    conn.execute(
-        "INSERT INTO metadata (key, value, updated_at)
-         VALUES (?1, ?2, CURRENT_TIMESTAMP)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-        params![GRAPH_SCHEMA_VERSION_KEY, GRAPH_SCHEMA_VERSION.to_string()],
-    )?;
-    conn.execute(
-        "INSERT INTO metadata (key, value, updated_at)
-         VALUES (?1, 'true', CURRENT_TIMESTAMP)
-         ON CONFLICT(key) DO NOTHING",
-        params![GRAPH_DIRTY_KEY],
-    )?;
     Ok(())
 }
 
@@ -300,8 +273,6 @@ fn migrate_agent_memory_v5(conn: &Connection) -> Result<()> {
         "semantic-revision",
         "idx_graph_semantic_revisions_uid",
     )?;
-    set_index_dirty(conn, true)?;
-    crate::graph::set_graph_dirty(conn, true)?;
     Ok(())
 }
 
@@ -321,15 +292,7 @@ pub fn schema_compatibility_required(conn: &Connection) -> Result<bool> {
         return Ok(true);
     }
 
-    for (table, index) in [
-        ("ambiguities", "idx_ambiguities_uid"),
-        ("changelog", "idx_changelog_uid"),
-        ("workflow_runs", "idx_workflow_runs_uid"),
-        (
-            "graph_semantic_edge_revisions",
-            "idx_graph_semantic_revisions_uid",
-        ),
-    ] {
+    for (table, _) in UID_INDEXES {
         if !table_exists(conn, table)? || !column_exists(conn, table, "uid")? {
             return Ok(true);
         }
@@ -338,14 +301,7 @@ pub fn schema_compatibility_required(conn: &Connection) -> Result<bool> {
             [],
             |row| row.get(0),
         )?;
-        let unique_index: bool = conn.query_row(
-            &format!(
-                "SELECT EXISTS(SELECT 1 FROM pragma_index_list('{table}') \
-                 WHERE name = ?1 AND \"unique\" = 1)"
-            ),
-            [index],
-            |row| row.get(0),
-        )?;
+        let unique_index = !unique_uid_indexes(conn, table)?.is_empty();
         let triggers: i64 = conn.query_row(
             "SELECT COUNT(*) FROM sqlite_master
              WHERE type = 'trigger' AND name IN (?1, ?2)",
@@ -359,7 +315,54 @@ pub fn schema_compatibility_required(conn: &Connection) -> Result<bool> {
             return Ok(true);
         }
     }
-    Ok(false)
+    Ok(table_exists(conn, "graph_nodes")?
+        || table_exists(conn, "graph_edges")?
+        || revision_tracking_missing(conn)?)
+}
+
+/// Schema v6: the graph projection and the dirty flags of derived views leave
+/// `memory.db`, revision triggers replace the flags, and an event table keeps
+/// one unique index on `uid` instead of two. Idempotent, so it also repairs.
+fn move_derived_state_out_v6(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "DROP TABLE IF EXISTS graph_edges;
+         DROP TABLE IF EXISTS graph_nodes;",
+    )
+    .context("move the graph projection out of memory.db")?;
+    for key in LEGACY_DERIVED_METADATA_KEYS {
+        conn.execute("DELETE FROM metadata WHERE key = ?1", params![key])?;
+    }
+    for (table, index) in UID_INDEXES {
+        if unique_uid_indexes(conn, table)?
+            .iter()
+            .any(|existing| existing != index)
+        {
+            conn.execute(&format!("DROP INDEX IF EXISTS {index}"), [])?;
+        }
+    }
+    install_revision_tracking(conn)
+}
+
+/// Unique indexes of `table` that cover exactly its `uid` column, including
+/// the automatic index of an inline `UNIQUE` constraint.
+fn unique_uid_indexes(conn: &Connection, table: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT name FROM pragma_index_list('{table}') WHERE \"unique\" = 1 ORDER BY name"
+    ))?;
+    let names = stmt
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut covering = Vec::new();
+    for name in names {
+        let columns = conn
+            .prepare("SELECT name FROM pragma_index_info(?1)")?
+            .query_map([&name], |row| row.get::<_, Option<String>>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if columns == [Some("uid".to_string())] {
+            covering.push(name);
+        }
+    }
+    Ok(covering)
 }
 
 fn repair_v5_compatibility(conn: &Connection) -> Result<()> {
@@ -409,21 +412,10 @@ fn ensure_event_uid(conn: &Connection, table: &str, kind: &str, index: &str) -> 
         ),
         params![store_id],
     )?;
-    let unique_index: bool = conn.query_row(
-        &format!(
-            "SELECT EXISTS(SELECT 1 FROM pragma_index_list('{table}') \
-             WHERE name = ?1 AND \"unique\" = 1)"
-        ),
-        [index],
-        |row| row.get(0),
-    )?;
-    if !unique_index {
+    if unique_uid_indexes(conn, table)?.is_empty() {
         conn.execute(&format!("DROP INDEX IF EXISTS {index}"), [])?;
+        conn.execute(&format!("CREATE UNIQUE INDEX {index} ON {table}(uid)"), [])?;
     }
-    conn.execute(
-        &format!("CREATE UNIQUE INDEX IF NOT EXISTS {index} ON {table}(uid)"),
-        [],
-    )?;
     conn.execute_batch(&format!(
         "CREATE TRIGGER IF NOT EXISTS enforce_{table}_uid_insert
          BEFORE INSERT ON {table}

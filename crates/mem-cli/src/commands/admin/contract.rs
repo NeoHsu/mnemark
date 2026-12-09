@@ -1,6 +1,7 @@
 use super::super::*;
 use super::schema::schema_names;
 use crate::cli_error::version_mismatch_error;
+use crate::commands::setup::{accepted_range, release_accepts, version_core};
 
 const CLI_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Installs the skill embedded in this binary and replaces the policy block and
@@ -23,22 +24,6 @@ struct MismatchAdvice {
     message: String,
     recommended_action: String,
     update_command: Option<&'static str>,
-}
-
-/// Returns the `MAJOR.MINOR.PATCH` core of a version, ignoring pre-release and
-/// build labels.
-fn version_core(version: &str) -> Option<[u64; 3]> {
-    let core = version.split(['-', '+']).next()?;
-    let mut parts = core.split('.');
-    let mut numbers = [0; 3];
-    for number in &mut numbers {
-        let part = parts.next()?;
-        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        *number = part.parse().ok()?;
-    }
-    parts.next().is_none().then_some(numbers)
 }
 
 fn classify(skill_version: &str, cli_version: &str) -> Mismatch {
@@ -88,14 +73,21 @@ fn mismatch_advice(skill_version: &str) -> MismatchAdvice {
 
 pub(crate) fn cmd_contract(args: ContractArgs) -> Result<()> {
     let skill_version = args.skill_version.as_deref();
+    // A skill from an earlier patch of this minor release passes the gate:
+    // the release keeps every contract that the skill relies on.
     let advice = skill_version
-        .filter(|version| *version != CLI_VERSION)
+        .filter(|version| !release_accepts(version))
         .map(mismatch_advice);
+    let (oldest_accepted, newest_accepted) = accepted_range();
     let skill_compatibility = skill_version.map(|skill_version| {
         json!({
             "cli_version": CLI_VERSION,
             "skill_version": skill_version,
             "target_version": CLI_VERSION,
+            "accepted_skill_versions": {
+                "oldest": oldest_accepted,
+                "newest": newest_accepted
+            },
             "compatible": advice.is_none(),
             "recommended_action": advice
                 .as_ref()
@@ -118,6 +110,7 @@ pub(crate) fn cmd_contract(args: ContractArgs) -> Result<()> {
             "required_fields": ["status", "contract_version", "code", "message", "exit_code", "retryable"],
             "optional_fields": ["details"],
             "known_codes": [
+                "busy",
                 "cli_parse_error",
                 "command_failed",
                 "compatibility",
@@ -155,15 +148,6 @@ pub(crate) fn cmd_contract(args: ContractArgs) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reads_the_numeric_core_of_a_version() {
-        assert_eq!(version_core("0.11.2"), Some([0, 11, 2]));
-        assert_eq!(version_core("1.2.3-rc.1+build.5"), Some([1, 2, 3]));
-        for malformed in ["", "1.2", "1.2.3.4", "v1.2.3", "1..3", "1.2.x", "1.2.+3"] {
-            assert_eq!(version_core(malformed), None, "{malformed}");
-        }
-    }
 
     #[test]
     fn orders_the_pinned_version_against_the_cli() {

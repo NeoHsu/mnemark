@@ -4,7 +4,9 @@ pub(crate) fn cmd_migrate(app: &App, args: MigrateArgs) -> Result<()> {
     let current = app.schema_version()?;
     let target = mem_core::db::supported_schema_version();
     if current > target {
-        bail!("database schema v{current} is newer than this binary supports (v{target})");
+        return Err(mem_core::error::compatibility(format!(
+            "database schema v{current} is newer than this binary supports (v{target})"
+        )));
     }
     if args.dry_run {
         let compatibility_required = if current == target {
@@ -31,6 +33,10 @@ pub(crate) fn cmd_migrate(app: &App, args: MigrateArgs) -> Result<()> {
         }));
     }
     let backup = app.migrate()?;
+    // Schema v6 moved the search index into index/search/; build it there
+    // now rather than on the first query.
+    memory_index::refresh(&app.conn()?, &app.index_path)
+        .context("rebuild the search index after migration")?;
     print_json_pretty(&json!({
         "status": if backup.is_some() { "migrated" } else { "up_to_date" },
         "root": app.root.display().to_string(),

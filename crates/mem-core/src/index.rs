@@ -1,228 +1,245 @@
-use anyhow::{Context, Result};
+//! The search index: a view of `memories` that records which revision of
+//! them it reflects.
+//!
+//! [`MEMORIES_REVISION_KEY`] changes in the transaction of every write to a
+//! memory (see `db::revision`). The index stores the revision it was built at
+//! in its Tantivy commit, so it reads as current only while the two match. A
+//! write that has not reached the index, for any reason, shows up as a stale
+//! index instead of as a missing search result.
+
+use std::path::Path;
+
+use anyhow::{Context, Result, anyhow};
 use rusqlite::Connection;
 
-use crate::app::App;
-use crate::db::{self, Memory, all_memories, memories_by_ids, memory_by_id};
+use crate::db::{
+    self, MEMORIES_REVISION_KEY, Memory, all_memories, memories_by_ids, with_transaction,
+};
 use crate::error;
-use crate::search_index::{self, IndexedMemory};
+use crate::search_index::{self, IndexChange, IndexedMemory};
+pub use crate::search_index::{SearchFilters, SearchLifecycle, TermAnalyzer};
 use crate::util::{parse_string_array, rfc3339_unix_seconds};
 
-const INDEX_UPSERT_CHUNK: usize = 500;
+const INDEX_CHANGE_CHUNK: usize = 500;
 
 #[derive(Debug, Clone)]
 pub struct MemorySearchHit {
     pub id: String,
+    /// Lexical score relative to the best hit of the same search, in `0..=1`.
     pub score: f64,
+    /// Lexical score as the index returned it; not comparable across queries.
+    pub raw_score: f64,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub enum SearchLifecycle {
-    #[default]
-    Active,
-    IncludeSuperseded,
-    Expired,
+/// How the index on disk relates to the memories in the store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IndexState {
+    /// The index reflects the current memories.
+    Current,
+    /// The index reflects another revision of the memories.
+    Stale,
+    /// The index is missing, unreadable, or in another format.
+    Unusable(String),
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SearchFilters<'a> {
-    pub memory_type: Option<&'a str>,
-    pub scopes: Option<&'a [&'a str]>,
-    pub tag: Option<&'a str>,
-    pub lifecycle: SearchLifecycle,
+impl IndexState {
+    pub fn is_current(&self) -> bool {
+        matches!(self, Self::Current)
+    }
 }
 
-/// Returns true if the index is stale, using only the SQLite metadata key.
-/// The filesystem `.stale` marker is no longer used.
-pub fn is_stale(app: &App) -> bool {
-    dirty_in_db(app).unwrap_or(false)
-}
-
-pub fn validate_physical_index(app: &App) -> Result<()> {
-    search_index::validate_existing(&app.index_path)
-}
-
-pub fn is_compatibility_error(error: &anyhow::Error) -> bool {
-    search_index::is_compatibility_error(error)
-}
-
-pub fn mark_stale(app: &App, reason: &str) -> Result<()> {
-    // reason is logged for observability but not persisted to a file
-    let _ = reason;
-    set_dirty(app, true)
-}
-
-pub fn clear_stale(app: &App) -> Result<()> {
-    set_dirty(app, false)
-}
-
-pub fn set_dirty(app: &App, dirty: bool) -> Result<()> {
-    let conn = app.conn()?;
-    db::set_index_dirty(&conn, dirty)
-}
-
-pub fn dirty_in_db(app: &App) -> Result<bool> {
-    let conn = app.read_conn()?;
-    db::index_dirty(&conn)
-}
-
-pub fn reindex_or_mark_stale(app: &App, action: &str) -> Result<()> {
-    match reindex(app) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            let reason = format!("{action}: {err:#}");
-            mark_stale(app, &reason).context("mark index stale")?;
-            Err(err).with_context(|| {
-                format!("{action}; index marked stale; run `mem reindex` or retry the query")
-            })
+pub fn state(conn: &Connection, index_path: &Path) -> Result<IndexState> {
+    let current = db::revision(conn, MEMORIES_REVISION_KEY)?;
+    match search_index::indexed_revision(index_path) {
+        Ok(Some(indexed)) if indexed == current => Ok(IndexState::Current),
+        Ok(_) => Ok(IndexState::Stale),
+        Err(error) if search_index::is_compatibility_error(&error) => {
+            Ok(IndexState::Unusable(format!("{error:#}")))
         }
+        Err(error) => Err(error),
     }
 }
 
-pub fn upsert_or_mark_stale(app: &App, conn: &Connection, id: &str) -> Result<()> {
-    if is_stale(app) || validate_physical_index(app).is_err() {
-        return reindex_or_mark_stale(app, "rebuild stale or missing index after write");
-    }
-    match upsert(app, conn, id) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            let action = format!("update index for {id}");
-            let reason = format!("{action}: {err:#}");
-            mark_stale(app, &reason).context("mark index stale")?;
-            Err(err).with_context(|| {
-                format!("{action}; index marked stale; run `mem reindex` or retry the query")
-            })
-        }
-    }
-}
-
-pub fn upsert_batch_or_mark_stale(app: &App, conn: &Connection, ids: &[String]) -> Result<()> {
-    if ids.is_empty() {
-        return Ok(());
-    }
-    if is_stale(app) || validate_physical_index(app).is_err() {
-        return reindex_or_mark_stale(app, "rebuild stale or missing index after batch write");
-    }
-    write_batch(app, conn, ids)
-}
-
-/// Complete a bulk SQLite write that marked the index dirty before commit.
-/// A previously stale/missing index is rebuilt; otherwise one batch upsert is
-/// committed and the transactional dirty marker is cleared afterward.
-pub fn complete_bulk_write(
-    app: &App,
-    conn: &Connection,
-    ids: &[String],
-    rebuild_required: bool,
-) -> Result<()> {
-    if ids.is_empty() {
-        return Ok(());
-    }
-    if rebuild_required || validate_physical_index(app).is_err() {
-        return reindex_or_mark_stale(app, "rebuild stale or missing index after bulk write");
-    }
-    write_batch(app, conn, ids)?;
-    db::set_index_dirty(conn, false)
-}
-
-fn write_batch(app: &App, conn: &Connection, ids: &[String]) -> Result<()> {
-    let batches = ids.chunks(INDEX_UPSERT_CHUNK).map(|batch| {
-        let stored = memories_by_ids(conn, batch)?;
-        batch
+/// Rebuild the index from every memory, at the current revision.
+pub fn rebuild(conn: &Connection, index_path: &Path) -> Result<()> {
+    let (revision, memories) = read_snapshot(conn, |conn| {
+        let revision = db::revision(conn, MEMORIES_REVISION_KEY)?;
+        let memories = all_memories(conn)?
             .iter()
-            .map(|id| {
-                stored.get(id).map(indexed_memory).ok_or_else(|| {
-                    error::integrity(format!("memory not found for batch index update: {id}"))
-                })
-            })
-            .collect::<Result<Vec<_>>>()
-    });
-    match search_index::upsert_batches(&app.index_path, batches) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            mark_stale(app, &format!("batch upsert: {err:#}")).context("mark index stale")?;
-            Err(err).context("batch index update failed; index marked stale; run `mem reindex`")
+            .map(indexed_memory)
+            .collect::<Vec<_>>();
+        Ok((revision, memories))
+    })?;
+    search_index::rebuild(index_path, &memories, &revision)
+        .context("rebuild the search index; run `mem reindex` to retry")
+}
+
+/// Rebuild the index unless it is current. Returns whether it rebuilt.
+pub fn refresh(conn: &Connection, index_path: &Path) -> Result<bool> {
+    if state(conn, index_path)?.is_current() {
+        return Ok(false);
+    }
+    rebuild(conn, index_path)?;
+    Ok(true)
+}
+
+/// Read the revision and the memories from one snapshot of the store.
+fn read_snapshot<T>(conn: &Connection, read: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+    if !conn.is_autocommit() {
+        return read(conn);
+    }
+    conn.execute_batch("BEGIN DEFERRED TRANSACTION;")?;
+    let result = read(conn);
+    conn.execute_batch("ROLLBACK;")?;
+    result
+}
+
+/// A committed write that the index has not caught up with yet.
+#[must_use = "the search index reads as stale until the update is applied"]
+#[derive(Debug, Clone)]
+pub struct IndexUpdate {
+    before: String,
+    after: String,
+    changed: Vec<String>,
+}
+
+impl IndexUpdate {
+    /// Whether the write left every search document as it was.
+    pub fn is_empty(&self) -> bool {
+        self.before == self.after
+    }
+
+    /// This update followed by `next`, as one. Applying the result updates
+    /// the index for both writes, so a bulk write in several transactions
+    /// changes the index once.
+    pub fn then(mut self, next: IndexUpdate) -> IndexUpdate {
+        if self.after != next.before {
+            // Another write came between the two; only a rebuild is safe.
+            self.before.clear();
         }
+        self.after = next.after;
+        self.changed.extend(next.changed);
+        self.changed.sort();
+        self.changed.dedup();
+        self
+    }
+
+    /// Bring the index up to the write. Only the touched documents change when
+    /// the index reflected the store just before the write; otherwise, as
+    /// after an earlier failure or a write by an older binary, it is rebuilt.
+    pub fn apply(self, conn: &Connection, index_path: &Path) -> Result<()> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        let incremental = db::revision(conn, MEMORIES_REVISION_KEY)? == self.after
+            && matches!(
+                search_index::indexed_revision(index_path),
+                Ok(Some(indexed)) if indexed == self.before
+            );
+        if !incremental {
+            return rebuild(conn, index_path);
+        }
+        let changes = self.changed.chunks(INDEX_CHANGE_CHUNK).map(|chunk| {
+            let stored = memories_by_ids(conn, chunk)?;
+            Ok(chunk
+                .iter()
+                .map(|id| match stored.get(id) {
+                    Some(memory) => IndexChange::Upsert(indexed_memory(memory)),
+                    None => IndexChange::Delete(id.clone()),
+                })
+                .collect())
+        });
+        search_index::apply_changes(index_path, changes, &self.after)
+            .context("update the search index; run `mem reindex` to retry")
     }
 }
 
-pub fn repair_stale(app: &App) -> Result<()> {
-    if !is_stale(app) {
-        return Ok(());
-    }
-    reindex_or_mark_stale(app, "repair stale index")
-}
-
-pub fn reindex(app: &App) -> Result<()> {
-    let conn = app.conn()?;
-    let memories = all_memories(&conn)?
-        .iter()
-        .map(indexed_memory)
-        .collect::<Vec<_>>();
-    search_index::rebuild(&app.index_path, &memories)?;
-    clear_stale(app)?;
-    Ok(())
-}
-
-pub fn upsert(app: &App, conn: &Connection, id: &str) -> Result<()> {
-    let memory = memory_by_id(conn, id)?
-        .ok_or_else(|| error::integrity(format!("memory not found for index: {id}")))?;
-    search_index::upsert(&app.index_path, &indexed_memory(&memory))?;
-    Ok(())
+/// Run `write` in one IMMEDIATE transaction and return, with its value, the
+/// index update it calls for. Triggers on this connection collect the
+/// memories the write touched, so no caller lists them by hand.
+pub fn durable_write<T>(
+    conn: &Connection,
+    write: impl FnOnce(&Connection) -> Result<T>,
+) -> Result<(T, IndexUpdate)> {
+    db::capture_memory_changes(conn)?;
+    with_transaction(conn, |conn| {
+        db::take_changed_memory_ids(conn)?;
+        let before = db::revision(conn, MEMORIES_REVISION_KEY)?;
+        let value = write(conn)?;
+        let after = db::revision(conn, MEMORIES_REVISION_KEY)?;
+        let changed = db::take_changed_memory_ids(conn)?;
+        Ok((
+            value,
+            IndexUpdate {
+                before,
+                after,
+                changed,
+            },
+        ))
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn search_ids(
-    app: &App,
+    conn: &Connection,
+    index_path: &Path,
     query: &str,
     fuzzy: bool,
     raw_query: bool,
     limit: usize,
     filters: SearchFilters<'_>,
-    allow_repair: bool,
+    repair: bool,
 ) -> Result<Vec<String>> {
-    search_hits(app, query, fuzzy, raw_query, limit, filters, allow_repair)
-        .map(|hits| hits.into_iter().map(|hit| hit.id).collect())
+    search_hits(
+        conn, index_path, query, fuzzy, raw_query, limit, filters, repair,
+    )
+    .map(|hits| hits.into_iter().map(|hit| hit.id).collect())
 }
 
+/// Search the index. A stale or unusable index is rebuilt first when `repair`
+/// allows it, and is an error otherwise: a search never answers from an index
+/// that misses memories.
 #[allow(clippy::too_many_arguments)]
 pub fn search_hits(
-    app: &App,
+    conn: &Connection,
+    index_path: &Path,
     query: &str,
     fuzzy: bool,
     raw_query: bool,
     limit: usize,
     filters: SearchFilters<'_>,
-    allow_repair: bool,
+    repair: bool,
 ) -> Result<Vec<MemorySearchHit>> {
-    let search =
-        || search_index::search_hits(&app.index_path, query, fuzzy, raw_query, limit, filters);
-    let hits = match search() {
-        Ok(hits) => hits,
-        Err(err) if search_index::is_compatibility_error(&err) && allow_repair => {
-            mark_stale(app, &format!("index compatibility: {err:#}"))
-                .context("mark index stale")?;
-            reindex(app).map_err(|rebuild_err| {
-                error::compatibility(format!(
-                    "index schema version mismatch; explicit rebuild failed; run `mem reindex`: {rebuild_err:#}"
-                ))
-            })?;
-            search()?
+    match state(conn, index_path)? {
+        IndexState::Current => {}
+        IndexState::Stale if repair => rebuild(conn, index_path)?,
+        IndexState::Stale => {
+            return Err(anyhow!(
+                "search index is stale; run `mem reindex` or retry with `mem query --repair-index ...`"
+            ));
         }
-        Err(err) if search_index::is_compatibility_error(&err) => {
+        IndexState::Unusable(_) if repair => rebuild(conn, index_path).map_err(|rebuild_err| {
+            error::compatibility(format!(
+                "index schema version mismatch; explicit rebuild failed; run `mem reindex`: {rebuild_err:#}"
+            ))
+        })?,
+        IndexState::Unusable(reason) => {
             return Err(error::compatibility(format!(
                 "index schema version mismatch; read-only query will not rebuild it. \
-                 Run `mem reindex` or retry with --repair-index: {err:#}"
+                 Run `mem reindex` or retry with --repair-index: {reason}"
             )));
         }
-        Err(err) => return Err(err),
-    };
-    Ok(hits
-        .into_iter()
-        .map(|hit| MemorySearchHit {
-            id: hit.id,
-            score: hit.score,
-        })
-        .collect())
+    }
+    Ok(
+        search_index::search_hits(index_path, query, fuzzy, raw_query, limit, filters)?
+            .into_iter()
+            .map(|hit| MemorySearchHit {
+                id: hit.id,
+                score: hit.score,
+                raw_score: hit.raw_score,
+            })
+            .collect(),
+    )
 }
 
 fn indexed_memory(memory: &Memory) -> IndexedMemory {

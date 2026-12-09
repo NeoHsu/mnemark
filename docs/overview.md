@@ -44,7 +44,7 @@ Four layers participate: you, the coding agent (wired by `mem setup`), the
  |  ACTIVE KNOWLEDGE STORE    (~/.mnemark | MNEMARK_HOME | --home)   |
  |                                                                   |
  |    memory.db      <- source of truth: SQLite + changelog          |
- |    index/         <- rebuildable full-text: Tantivy  (mem reindex)|
+ |    index/         <- rebuildable: search/ (Tantivy), graph.db     |
  |    manifest.toml  <- artifact metadata                            |
  |    artifacts/     <- portable helper scripts / templates / ...    |
  |    config.toml    <- store-local defaults                         |
@@ -121,7 +121,7 @@ rules. Lint warnings do not block a save; validation and security errors do.
        v
   duplicate / similar check
        |  exact name  -> duplicate_found  -.
-       |  high overlap -> similar_found    -+-> caller: skip / update / supersede
+       |  same wording -> similar_found    -+-> caller: skip / update / supersede
        |  unique                            |     (--force overwrites, subject to
        v                                     |      source-trust rule)
   write in one SQLite txn:  memory row + changelog row
@@ -141,13 +141,19 @@ rules. Lint warnings do not block a save; validation and security errors do.
 Source sets confidence and trust: `manual` = high/protected, `agent` = medium,
 `daily_retro` / `weekly_retro` = low.
 
+`similar_found` compares the new content with active memories of the same
+scope. The `Trigger:` / `Action:` / `Why:` labels are ignored and the remaining
+words are compared pairwise, so two memories that share only the format, or a
+short phrase that happens to occur inside a longer memory, do not collide. The
+response carries the `threshold` and each candidate's `score`.
+
 ## 4. Inside `mem prime` / `mem query` — scoping and budget
 
 ```text
   --scope auto
        |
        +-- global -----------------------------+
-       +-- project:<owner/repo> ---------------+   (detected from git remote)
+       +-- project:<repository> ---------------+   (detected from git remote)
                                                |
                                                v
         rank each section: project scope -> source trust -> confidence -> telemetry -> recency
@@ -155,11 +161,29 @@ Source sets confidence and trust: `manual` = high/protected, `agent` = medium,
         section priority:  user > feedback > preference > project > workflow
                                                |
                                                v
-        fit into --budget chars:  truncate entries, then drop lowest-priority
+        fit into --budget chars:  shorten content but keep each Action, then
+        show fewer entries and list the rest by name for `mem show`
                                                |
                                                v
                                    compact context block
 ```
+
+The project scope comes from `git remote get-url origin` and names the
+repository, not the way it was cloned: the transport, user, password, port, and
+`.git` suffix are dropped. A github.com repository is
+`project:<owner>/<repo>`; one on any other host is `project:<host>/<path>`,
+for example `project:gitlab.com/group/sub/repo`, so SSH and HTTPS clones share
+their memories. A checkout with no `origin`, or with one that names no hosted
+repository such as a local path, resolves to `global`. `mem context --detect`
+prints what `auto` resolves to.
+
+Prime shows every entry in full when the budget allows. Otherwise it shortens
+content to 240 and then 160 characters, keeping the start of each Action and
+dropping the Why first, and marks what it cut with `…`. When that is still too
+long, the lowest-priority entries lose their content and are listed by name
+under `[not shown]`; fewer complete entries come before more clipped ones.
+`mem show <name>...` prints the complete record of any of them without writing
+to the store.
 
 Workflows prime with their `goal` line only; load the full runbook on demand
 with `mem workflow show`. `mem prime --focus "<task>"` additionally ensures the
@@ -167,8 +191,16 @@ local graph is current and adds budget-capped, scored graph neighborhood context
 for task starts that need relationship context. Focused and graph-dependent
 reads may update only rebuildable graph/index state. Ordinary query is lock-free
 and no-touch by default; `--touch` is the explicit telemetry-writing mode.
-Query relevance combines lexical score, source trust, confidence, scope
-specificity, and recency; inspect it with `--explain-score`.
+
+Query text is matched as written and without regard to letter case, so `CLI`
+finds `cli` and the words `AND`, `OR`, `NOT`, and `IN` are searched like any
+other word. Field filters and boolean operators need `--raw-query`, which
+reports a malformed expression as a `usage` error. Query relevance combines
+lexical score, source trust, confidence, scope specificity, and recency;
+inspect it with `--explain-score`. There `lexical` is relative to the best
+returned candidate, which always scores `1.0`; read `term_coverage`, the share
+of the query's terms that the memory contains, to tell a strong match from the
+least weak one.
 
 ## 5. Workflow lifecycle — data, not automation
 

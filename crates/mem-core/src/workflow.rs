@@ -120,9 +120,31 @@ fn validate_tags(tags: &[String], scope: &str) -> Result<()> {
     Ok(())
 }
 
+/// libyaml rescans every open flow collection for each token, so parse time
+/// grows with tokens times flow depth: a 1 MiB nest of `{a: ` took three
+/// minutes, and a 64 KiB one two seconds. The depth cannot exceed the count
+/// of `[` and `{` characters, and that count cannot be fooled by quoting.
+const MAX_FLOW_OPENERS: usize = 1024;
+
+/// Parse workflow YAML or JSON. Text that holds more than
+/// [`MAX_FLOW_OPENERS`] `[` or `{` characters is refused unparsed.
+pub(crate) fn parse_workflow_yaml(content: &str) -> Result<YamlValue> {
+    let openers = content
+        .bytes()
+        .filter(|byte| matches!(byte, b'[' | b'{'))
+        .count();
+    if openers > MAX_FLOW_OPENERS {
+        return Err(error::usage(format!(
+            "workflow content may hold at most {MAX_FLOW_OPENERS} '[' or '{{' \
+             characters, which bound how deeply it nests; it holds {openers}"
+        )));
+    }
+    serde_yaml::from_str(content)
+        .map_err(|source| error::usage(format!("parse workflow YAML/JSON: {source}")))
+}
+
 pub fn validate_content(content: &str) -> Result<()> {
-    let value: YamlValue = serde_yaml::from_str(content)
-        .map_err(|source| error::usage(format!("parse workflow YAML/JSON: {source}")))?;
+    let value = parse_workflow_yaml(content)?;
     let mapping = value
         .as_mapping()
         .ok_or_else(|| error::usage("workflow content must be a YAML/JSON object"))?;

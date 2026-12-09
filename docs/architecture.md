@@ -23,6 +23,19 @@ Clap / environment / files / stdout
 transactions, similarity checks, index completion, and output rendering, but
 trust, provenance, validation, and row-persistence decisions belong in core.
 
+## Derived-view boundary
+
+Derived views never trust a flag that a writer had to set. Triggers in
+`memory.db` replace `memories_revision` and `graph_revision` inside each write
+that changes what a view reads. The search index in `index/search/` and the
+graph projection in `index/graph.db` record the revision, and the projection
+also the manifest digest, they were built from, and are current only while it
+still matches. A CLI write runs its transaction through
+`memory_index::durable_write`, which returns the `IndexUpdate` to apply after
+the commit; a view that misses one reads as stale instead of answering as if it
+were complete. Nothing in `index/` is synced, bundled, or needed to recover
+authored knowledge.
+
 ## Input boundary
 
 Memory writes follow **wire → validate → normalize → domain**:

@@ -10,9 +10,16 @@
         "scope": "global",
         "source": "manual",
         "confidence": "high",
-        "content": "Prefer deterministic contracts."
+        "content": "Trigger: designing an interface. Action: prefer deterministic contracts and …",
+        "truncated": true
       }
     ]
   },
-  "graph_context": null
+  "graph_context": null,
+  "not_shown": {
+    "count": 2,
+    "names": [
+      { "name": "example_project_note", "type": "project", "scope": "global" }
+    ]
+  }
 }

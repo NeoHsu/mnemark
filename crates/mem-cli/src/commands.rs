@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use anyhow::{Context, Result, anyhow, bail};
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tempfile::{SpooledTempFile, spooled_tempfile};
@@ -142,17 +142,6 @@ pub(crate) fn print_json<T: Serialize + ?Sized>(value: &T) -> Result<()> {
     Output::Json.json(value)
 }
 
-/// Print a write-command response. Store selection is explicit/runtime-only;
-/// use `mem config show` when the target needs to be audited.
-pub(crate) fn print_write_json(_app: &App, value: Value) -> Result<()> {
-    print_json(&value)
-}
-
-/// Pretty variant of `print_write_json` for multi-record responses.
-pub(crate) fn print_write_json_pretty(_app: &App, value: Value) -> Result<()> {
-    print_json_pretty(&value)
-}
-
 pub(crate) fn print_json_pretty<T: Serialize + ?Sized>(value: &T) -> Result<()> {
     Output::Json.json_pretty(value)
 }
@@ -254,7 +243,7 @@ pub(crate) use doctor::cmd_doctor;
 pub(crate) use graph::cmd_graph;
 pub(crate) use io::{cmd_export, cmd_import};
 pub(crate) use memory::{
-    cmd_delete, cmd_save, cmd_supersede, cmd_update, save_memory,
+    cmd_delete, cmd_save, cmd_show, cmd_supersede, cmd_update, save_memory,
     save_request_no_index_in_connection,
 };
 pub(crate) use merge::{cmd_merge, merge_database};
@@ -289,10 +278,11 @@ mod tests {
         .expect("schema");
         App {
             db_path: root.join("memory.db"),
-            index_path: root.join("index"),
+            index_path: mem_core::app::derived_state_dir(&root).join("search"),
             root,
             config: Config::default(),
             store_source: StoreSource::CliOverride,
+            lock_timeout: mem_core::app::DEFAULT_LOCK_TIMEOUT,
         }
     }
 
@@ -331,26 +321,47 @@ mod tests {
     }
 
     #[test]
-    fn upsert_index_failure_marks_stale() {
-        let app = temp_app("upsert-stale");
+    fn a_failed_index_update_leaves_the_index_stale() {
+        let app = temp_app("index-update-failure");
         app.init().expect("init app");
         let conn = app.conn().expect("open db");
-        conn.execute(
-            "INSERT INTO memories
-            (id, type, name, content, tags, scope, source, confidence, protected, created_at, updated_at)
-            VALUES ('broken_index', 'reference', 'broken_index', 'content', '[]', 'global', 'manual', 'high', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-            [],
-        )
-        .expect("insert memory");
+        memory_index::refresh(&conn, &app.index_path).expect("build index");
 
         fs::remove_dir_all(&app.index_path).expect("remove index");
         fs::write(&app.index_path, "not a directory").expect("unsafe index path");
+        let ((), update) = memory_index::durable_write(&conn, |conn| {
+            conn.execute(
+                "INSERT INTO memories
+                (id, type, name, content, tags, scope, source, confidence, protected, created_at, updated_at)
+                VALUES ('broken_index', 'reference', 'broken_index', 'content', '[]', 'global', 'manual', 'high', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("durable write commits");
 
-        let result = memory_index::upsert_or_mark_stale(&app, &conn, "broken_index");
-
-        assert!(result.is_err());
-        assert!(memory_index::is_stale(&app));
-        assert!(memory_index::dirty_in_db(&app).expect("index dirty state"));
+        assert!(update.apply(&conn, &app.index_path).is_err());
+        assert!(
+            !matches!(
+                memory_index::state(&conn, &app.index_path),
+                Ok(memory_index::IndexState::Current)
+            ),
+            "an index that missed a write must not read as current"
+        );
+        fs::remove_file(&app.index_path).expect("remove unsafe index path");
+        assert!(memory_index::refresh(&conn, &app.index_path).expect("repair index"));
+        let hits = memory_index::search_ids(
+            &conn,
+            &app.index_path,
+            "broken_index",
+            false,
+            false,
+            5,
+            memory_index::SearchFilters::default(),
+            false,
+        )
+        .expect("search repaired index");
+        assert_eq!(hits, vec!["broken_index".to_string()]);
         fs::remove_dir_all(app.root).ok();
     }
 }

@@ -1,7 +1,9 @@
 //! Idempotent semantic-edge merge and conflict handling.
 
 use super::*;
-use crate::error;
+
+/// The most rejected edges a merge report lists by id.
+const MAX_LISTED_REJECTIONS: usize = 100;
 
 pub fn merge_semantic_edges(
     conn: &Connection,
@@ -19,78 +21,70 @@ pub fn merge_semantic_edges(
     let incoming_edges = load_semantic_edges(incoming)?;
     let mut report = GraphSemanticMergeReport::default();
     for mut edge in incoming_edges {
-        if edge.source == "manual" && edge.user_confirmed_at.is_none() {
+        if unattested_manual(&edge.source, edge.user_confirmed_at.is_some()) {
             edge.source = "agent".to_string();
             edge.generated_by = "import".to_string();
             report.unattested_manual_downgraded += 1;
         }
-        let evidence = sanitize_secret_field(
-            &edge.evidence,
-            "semantic edge evidence",
-            allow_secret_redaction,
-        )?;
-        let rationale = edge
-            .rationale
-            .as_deref()
-            .map(|value| {
-                sanitize_secret_field(value, "semantic edge rationale", allow_secret_redaction)
-            })
-            .transpose()?;
-        let source_spans = sanitize_json_secrets(
-            &edge.source_spans,
-            "semantic edge source_spans",
-            allow_secret_redaction,
-        )?;
-        let tags = sanitize_json_secrets(&edge.tags, "semantic edge tags", allow_secret_redaction)?;
-        let tags = normalized_string_array(&tags).map_err(error::safety_violation)?;
-        if evidence.chars().count() > 20_000 {
-            return Err(error::safety_violation(
-                "merged semantic edge evidence exceeds 20000 characters",
-            ));
+        let mut fields = EdgeFields {
+            id: Some(edge.id.clone()),
+            source: edge.source_ref.clone(),
+            target: edge.target_ref.clone(),
+            relation: edge.relation.clone(),
+            confidence: edge.confidence.clone(),
+            evidence: edge.evidence.clone(),
+            rationale: edge.rationale.clone(),
+            source_spans: edge.source_spans.clone(),
+            tags: edge.tags.clone(),
+            valid_until: edge.valid_until.clone(),
         }
-        if rationale
-            .as_deref()
-            .is_some_and(|value| value.chars().count() > 10_000)
-        {
-            return Err(error::safety_violation(
-                "merged semantic edge rationale exceeds 10000 characters",
-            ));
+        .redact_secrets(allow_secret_redaction)?;
+        if let Err(reason) = fields.validate() {
+            report.rejected_invalid += 1;
+            if report.rejected_invalid_edges.len() < MAX_LISTED_REJECTIONS {
+                report.rejected_invalid_edges.push(GraphMergeRejection {
+                    id: fields.id.unwrap_or_default().chars().take(256).collect(),
+                    reason,
+                });
+            }
+            continue;
         }
-        if source_spans.to_string().len() > 100_000 {
-            return Err(error::safety_violation(
-                "merged semantic edge source_spans exceeds 100000 bytes",
-            ));
+        if let Some(id) = fields.id.clone() {
+            edge.id = id;
         }
-        if tags.as_array().is_some_and(|values| values.len() > 100) {
-            return Err(error::safety_violation(
-                "merged semantic edge tags cannot exceed 100 entries",
-            ));
-        }
-        validate_semantic_edge_id(&edge.id).map_err(error::safety_violation)?;
+        edge.relation = fields.relation.clone();
+        edge.confidence = fields.confidence.clone();
+        edge.evidence = fields.evidence.clone();
+        edge.rationale = fields.rationale.clone();
+        edge.source_spans = fields.source_spans.clone();
+        edge.tags = fields.tags.clone();
+        edge.valid_until = fields.valid_until.clone();
+
         let (source_ref, source_resolved) =
-            remap_merge_endpoint(conn, &edge.source_ref, memory_id_map)?;
+            remap_merge_endpoint(conn, &fields.source, memory_id_map)?;
         let (target_ref, target_resolved) =
-            remap_merge_endpoint(conn, &edge.target_ref, memory_id_map)?;
+            remap_merge_endpoint(conn, &fields.target, memory_id_map)?;
         let unresolved = !source_resolved || !target_resolved;
         if unresolved {
             report.unresolved_endpoints += 1;
         }
         let cross_scope = semantic_edge_crosses_project_scopes(conn, &source_ref, &target_ref)?;
-        let memory_conflict =
-            endpoint_references_review_memory(&edge.source_ref, review_memory_ids)
-                || endpoint_references_review_memory(&edge.target_ref, review_memory_ids);
-        let mut status = edge.status.as_str();
-        if edge.confidence == "AMBIGUOUS" && status == "active" {
-            // Preserve reviewed active ambiguous edges from the incoming store.
-        } else if edge.confidence == "AMBIGUOUS" || unresolved {
-            status = "pending";
-        }
-        if cross_scope && edge.source != "manual" {
-            status = "pending";
-        }
-        if memory_conflict {
-            status = "pending";
-        }
+        let memory_conflict = endpoint_references_review_memory(&fields.source, review_memory_ids)
+            || endpoint_references_review_memory(&fields.target, review_memory_ids);
+        // An edge keeps the status it had in the other store, which may be
+        // a reviewed AMBIGUOUS edge made active, unless it now needs review.
+        let mut status = if requires_review(
+            &edge.confidence,
+            &edge.source,
+            cross_scope,
+            edge.status == "active",
+        ) || unresolved
+            || memory_conflict
+        {
+            "pending"
+        } else {
+            edge.status.as_str()
+        };
 
         let by_id = semantic_edge_by_id(conn, &edge.id)?;
         let by_logical_key = if by_id.is_none() {
@@ -108,10 +102,10 @@ pub fn merge_semantic_edges(
                 &edge.relation,
                 &edge.confidence,
                 status,
-                &evidence,
-                rationale.as_deref(),
-                &source_spans,
-                &tags,
+                &edge.evidence,
+                edge.rationale.as_deref(),
+                &edge.source_spans,
+                &edge.tags,
                 &edge.source,
                 edge.valid_until.as_deref(),
             )? {
@@ -121,30 +115,16 @@ pub fn merge_semantic_edges(
                 report.identical += 1;
                 continue;
             }
-            let incoming_priority = source_priority(&edge.source);
-            let existing_priority = source_priority(&existing.source);
-            if incoming_priority < existing_priority {
+            if lower_trust(&edge.source, &existing.source) {
                 report.rejected_lower_trust += 1;
                 continue;
             }
-            if prefer_trusted && incoming_priority > existing_priority {
-                let input = SemanticEdgeInput {
-                    id: Some(existing.id.clone()),
-                    source: source_ref.clone(),
-                    target: target_ref.clone(),
-                    relation: edge.relation.clone(),
-                    confidence: edge.confidence.clone(),
-                    evidence: evidence.clone(),
-                    rationale: rationale.clone(),
-                    source_spans: source_spans.clone(),
-                    tags: tags.clone(),
-                    valid_until: edge.valid_until.clone(),
-                };
+            if prefer_trusted && lower_trust(&existing.source, &edge.source) {
                 let ambiguity_id = if status == "pending" {
                     report.pending += 1;
                     Some(ensure_pending_edge_ambiguity(
                         conn,
-                        &input,
+                        &fields,
                         &source_ref,
                         &target_ref,
                         existing.ambiguity_id,
@@ -173,10 +153,6 @@ pub fn merge_semantic_edges(
                     &target_ref,
                     &edge,
                     status,
-                    &evidence,
-                    rationale.as_deref(),
-                    &source_spans,
-                    &tags,
                     ambiguity_id,
                 )?;
                 report
@@ -190,18 +166,6 @@ pub fn merge_semantic_edges(
         }
 
         let id = unique_semantic_edge_id(conn, &edge.id)?;
-        let input = SemanticEdgeInput {
-            id: Some(id.clone()),
-            source: source_ref.clone(),
-            target: target_ref.clone(),
-            relation: edge.relation.clone(),
-            confidence: edge.confidence.clone(),
-            evidence: evidence.clone(),
-            rationale: rationale.clone(),
-            source_spans: source_spans.clone(),
-            tags: tags.clone(),
-            valid_until: edge.valid_until.clone(),
-        };
         let ambiguity_id = if status == "pending" {
             report.pending += 1;
             let mapped = edge
@@ -212,7 +176,7 @@ pub fn merge_semantic_edges(
             } else {
                 Some(ensure_pending_edge_ambiguity(
                     conn,
-                    &input,
+                    &fields,
                     &source_ref,
                     &target_ref,
                     mapped,
@@ -237,10 +201,10 @@ pub fn merge_semantic_edges(
                 edge.relation,
                 edge.confidence,
                 status,
-                evidence,
-                rationale,
-                source_spans.to_string(),
-                tags.to_string(),
+                edge.evidence,
+                edge.rationale,
+                edge.source_spans.to_string(),
+                edge.tags.to_string(),
                 edge.generated_by,
                 edge.source,
                 edge.user_confirmed_at,
@@ -254,9 +218,6 @@ pub fn merge_semantic_edges(
         log_semantic_edge_revision(conn, &id, "merge")?;
         report.edge_id_map.insert(edge.id.clone(), id.clone());
         report.imported += 1;
-    }
-    if report.changed() {
-        set_graph_dirty(conn, true)?;
     }
     Ok(report)
 }

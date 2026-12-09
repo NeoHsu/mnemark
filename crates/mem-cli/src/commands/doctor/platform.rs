@@ -4,7 +4,7 @@ use crate::commands::setup::{
     HOOK_COMMAND, POLICY_MARKER_V2, POLICY_MARKER_V3, POLICY_MARKER_V4, POLICY_MARKER_V5,
     POLICY_MARKER_V6, PlatformSpec, RELEASE_VERSION, has_current_policy, has_v4_policy,
     has_v5_policy, is_custom_prime_hook, is_legacy_hook_command, managed_hook_version,
-    other_release_policy_version, skill_files_current, skill_link_points_to,
+    other_release_policy_version, release_accepts, skill_files_current, skill_link_points_to,
 };
 
 /// The mnemark SessionStart hook found in Claude Code settings.
@@ -63,15 +63,27 @@ pub(super) fn check_platform(
             None,
         )),
         Ok(content) if let Some(version) = other_release_policy_version(content) => {
-            checks.push(check(
-                format!("{prefix}.policy"),
-                "warn",
-                format!(
-                    "v6 policy for mem {version}, not {RELEASE_VERSION}, in {}",
-                    instructions.display()
-                ),
-                Some("run `mem setup <platform>` to update the policy block"),
-            ))
+            checks.push(if release_accepts(version) {
+                check(
+                    format!("{prefix}.policy"),
+                    "ok",
+                    format!(
+                        "v6 policy for mem {version}, which mem {RELEASE_VERSION} accepts, in {}",
+                        instructions.display()
+                    ),
+                    None,
+                )
+            } else {
+                check(
+                    format!("{prefix}.policy"),
+                    "warn",
+                    format!(
+                        "v6 policy for mem {version}, not {RELEASE_VERSION}, in {}",
+                        instructions.display()
+                    ),
+                    Some("run `mem setup <platform>` to update the policy block"),
+                )
+            })
         }
         Ok(content) if content.contains(POLICY_MARKER_V6) => checks.push(check(
             format!("{prefix}.policy"),
@@ -272,6 +284,18 @@ pub(super) fn check_platform(
                 ),
                 Some("run `mem setup claude-code` to upgrade the hook"),
             )),
+            Some(SessionHook::OtherRelease(version)) if release_accepts(&version) => {
+                checks.push(check(
+                    format!("{prefix}.session_hook"),
+                    "ok",
+                    format!(
+                        "SessionStart hook for mem {version}, which mem {RELEASE_VERSION} \
+                         accepts, in {}",
+                        settings.display()
+                    ),
+                    None,
+                ))
+            }
             Some(SessionHook::OtherRelease(version)) => checks.push(check(
                 format!("{prefix}.session_hook"),
                 "warn",

@@ -45,6 +45,17 @@ pub(crate) struct Cli {
         help = "Fail before writing stdout when rendered output exceeds this byte limit"
     )]
     pub(crate) max_bytes: Option<u64>,
+    #[arg(
+        long,
+        global = true,
+        env = "MNEMARK_LOCK_TIMEOUT",
+        value_name = "SECONDS",
+        default_value_t = 30,
+        value_parser = clap::value_parser!(u64).range(0..=86_400),
+        help = "Longest wait for a store lock another process holds before failing with a \
+                retryable busy error; 0 fails at once"
+    )]
+    pub(crate) lock_timeout: u64,
     #[command(subcommand)]
     pub(crate) command: Command,
 }
@@ -59,6 +70,8 @@ pub(crate) enum Command {
     Save(SaveArgs),
     #[command(about = "Search or list memories")]
     Query(QueryArgs),
+    #[command(about = "Print the complete record of one or more memories by name (read-only)")]
+    Show(ShowArgs),
     #[command(
         about = "Emit a compact session-priming context block for agents (runtime store only)"
     )]

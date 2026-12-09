@@ -109,6 +109,51 @@ fn audit_flags_scopes_over_the_configured_budget() {
 }
 
 #[test]
+fn audit_curates_by_confidence_and_ignores_access_counts() {
+    let repo = TestRepo::new("audit-budget-order");
+    repo.run(&["init"]);
+    fs::write(repo.join("config.toml"), "[budget]\nper_scope_max = 1\n").expect("write config");
+    for (name, confidence) in [
+        ("high_fact", "high"),
+        ("low_fact", "low"),
+        ("medium_fact", "medium"),
+    ] {
+        repo.run(&[
+            "save",
+            "--name",
+            name,
+            "--confidence",
+            confidence,
+            "--force",
+            "--content",
+            &format!("Trigger: {name} work. Action: check {name}. Why: it breaks."),
+        ]);
+    }
+    for _ in 0..3 {
+        repo.run(&["query", "low_fact", "--touch"]);
+    }
+
+    let report: serde_json::Value =
+        serde_json::from_str(&repo.run(&["audit"])).expect("audit json");
+    for removed in [
+        "stale_low_access",
+        "low_confidence_high_access",
+        "cleanup_candidates",
+    ] {
+        assert!(report.get(removed).is_none(), "{removed}: {report}");
+    }
+    let candidates = report["over_budget_scopes"][0]["curation_candidates"]
+        .as_array()
+        .expect("candidates");
+    let names = candidates
+        .iter()
+        .map(|candidate| candidate["name"].as_str().expect("name"))
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["low_fact", "medium_fact", "high_fact"]);
+    assert!(candidates[0].get("access_count").is_none());
+}
+
+#[test]
 fn audit_budget_can_be_disabled_and_defaults_to_thirty() {
     let repo = TestRepo::new("audit-budget-off");
     repo.run(&["init"]);

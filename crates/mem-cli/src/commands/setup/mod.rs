@@ -20,7 +20,7 @@ pub(crate) use policy::{
     has_current_policy, has_v4_policy, has_v5_policy, other_release_policy_version,
 };
 pub(crate) use skill::{skill_files_current, skill_link_points_to};
-pub(crate) use versioned::RELEASE_VERSION;
+pub(crate) use versioned::{RELEASE_VERSION, accepted_range, release_accepts, version_core};
 
 pub(crate) fn cmd_setup(command: SetupCommand) -> Result<()> {
     match command {

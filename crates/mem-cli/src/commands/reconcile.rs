@@ -11,7 +11,10 @@ pub(crate) fn cmd_reconcile(app: &App, args: ReconcileArgs) -> Result<()> {
         None => std::env::current_dir().context("resolve current directory")?,
     };
     if !repo_root.is_dir() {
-        bail!("repo root {} is not a directory", repo_root.display());
+        return Err(mem_core::error::usage(format!(
+            "repo root {} is not a directory",
+            repo_root.display()
+        )));
     }
 
     let scopes = if args.scope == "auto" {
@@ -25,11 +28,11 @@ pub(crate) fn cmd_reconcile(app: &App, args: ReconcileArgs) -> Result<()> {
     let conn = app.read_conn()?;
     let mut memories = list_memories_filtered(
         &conn,
-        false,
-        args.r#type.as_deref(),
-        None,
-        Some(&scope_refs),
-        false,
+        &MemoryListFilter {
+            memory_type: args.r#type.as_deref(),
+            scopes: Some(&scope_refs),
+            ..MemoryListFilter::default()
+        },
     )?;
     if args.r#type.is_none() {
         // Workflow runbooks have their own checker (`mem workflow validate`).

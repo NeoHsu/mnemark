@@ -5,6 +5,7 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::error;
+use crate::util::graph_quality_weight;
 
 use super::super::model::{
     GraphNode, GraphPathOptions, GraphQueryEdge, GraphQueryNode, GraphQueryOptions,
@@ -193,20 +194,10 @@ fn node_quality_score(node: &GraphNode) -> f64 {
     if node.kind != "memory" {
         return 1.0;
     }
-    let source_score = match node.metadata.get("source").and_then(Value::as_str) {
-        Some("manual") => 1.0,
-        Some("agent") => 0.8,
-        Some("daily_retro") => 0.6,
-        Some("weekly_retro") => 0.5,
-        _ => 0.7,
-    };
-    let confidence_score = match node.metadata.get("confidence").and_then(Value::as_str) {
-        Some("high") => 1.0,
-        Some("medium") => 0.8,
-        Some("low") => 0.6,
-        _ => 0.8,
-    };
-    source_score * confidence_score
+    graph_quality_weight(
+        node.metadata.get("source").and_then(Value::as_str),
+        node.metadata.get("confidence").and_then(Value::as_str),
+    )
 }
 
 fn depth_score(depth: usize) -> f64 {

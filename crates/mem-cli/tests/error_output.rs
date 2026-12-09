@@ -65,6 +65,18 @@ fn json_errors_classify_core_failures() {
     assert_eq!(error["code"], "safety_violation");
     assert_eq!(error["exit_code"], 2);
     assert!(!output.contains(&secret));
+    // The envelope names the field and the rule, never the value.
+    assert_eq!(error["details"]["field"], "content");
+    assert_eq!(
+        error["details"]["rules"],
+        serde_json::json!(["github_token"])
+    );
+    assert!(
+        error["message"]
+            .as_str()
+            .expect("message")
+            .contains("secret-like value detected in content (rule: github_token)")
+    );
 
     let usage = TestRepo::new("json-usage-error");
     usage.run(&["init"]);
@@ -134,6 +146,58 @@ checksum = "sha256:fixture"
 }
 
 #[test]
+fn json_errors_classify_invalid_invocations() {
+    let repo = TestRepo::new("json-invocation-errors");
+    repo.run(&["init"]);
+    repo.run(&[
+        "save",
+        "--type",
+        "reference",
+        "--name",
+        "probe_memory",
+        "--content",
+        "probe content for invocation errors",
+        "--force",
+    ]);
+    let missing = repo.join("missing.db");
+    let missing = missing.to_str().expect("utf-8 path");
+    // A caller can fix these by changing the invocation, so they must not
+    // read as a failed command.
+    let cases: [(&[&str], &str, i64); 5] = [
+        (&["prime", "--budget", "1"], "usage", 2),
+        (
+            &["query", "probe", "--explain-score", "--format", "table"],
+            "usage",
+            2,
+        ),
+        (
+            &[
+                "update",
+                "probe_memory",
+                "--content",
+                "changed",
+                "--source",
+                "manual",
+            ],
+            "safety_violation",
+            2,
+        ),
+        (&["merge", missing], "not_found", 4),
+        (&["context"], "usage", 2),
+    ];
+    for (args, code, exit_code) in cases {
+        let mut argv = vec!["--json-errors"];
+        argv.extend_from_slice(args);
+        let error = parse_error(&repo.run_fail(&argv));
+        assert_eq!(
+            (error["code"].as_str(), error["exit_code"].as_i64()),
+            (Some(code), Some(exit_code)),
+            "{args:?}: {error}"
+        );
+    }
+}
+
+#[test]
 fn json_errors_distinguish_committed_writes_from_index_failures() {
     let repo = TestRepo::new("json-committed-index-error");
     repo.run(&["init"]);
@@ -170,18 +234,15 @@ fn json_errors_distinguish_committed_writes_from_index_failures() {
             |row| row.get(0),
         )
         .expect("committed memory");
-    let index_dirty: String = connection
-        .query_row(
-            "SELECT value FROM metadata WHERE key = 'index_dirty'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("index dirty metadata");
     assert_eq!(version, 1);
-    assert_eq!(index_dirty, "true");
     drop(connection);
 
     fs::remove_file(repo.join("index")).expect("remove broken index path");
+    let unrepaired = repo.run_fail(&["query", "committed_before_index_failure"]);
+    assert!(
+        unrepaired.contains("--repair-index"),
+        "a query must not answer from an index that missed the write: {unrepaired}"
+    );
     repo.run(&["reindex"]);
     let queried = repo.run(&["query", "committed_before_index_failure"]);
     assert!(queried.contains("committed_before_index_failure"));

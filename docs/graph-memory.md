@@ -40,25 +40,32 @@ mem graph accept <edge-id>
 mem graph reject <edge-id> --note "reason"
 ```
 
-`mem graph rebuild` materializes graph data into SQLite:
+`mem graph rebuild` materializes the graph projection into `index/graph.db`, a
+SQLite file beside the search index that Git sync and bundles never carry:
 
 - `graph_nodes` — memory, tag, scope, type, source, artifact, claim,
   workflow step, workflow run, and concept nodes.
 - `graph_edges` — deterministic and accepted/pending semantic graph edges.
+
+Its durable sources stay in `memory.db`, together with:
+
 - `graph_semantic_edges` — durable source records for skill-generated semantic
   edges, including confidence, review status, evidence, version, expiry, manual
   confirmation provenance, and an optional linked ambiguity.
 - `graph_semantic_edge_revisions` — append-only snapshots written when semantic
   edges are ingested, updated, reviewed, or merged.
 
-Graph-dependent read commands rebuild only when `graph_dirty`, the graph schema
-version is stale, or rebuildable `graph_nodes`/`graph_edges` tables are missing.
-Durable semantic tables are never treated as disposable materialization. When
-both graph and Tantivy state are current, graph query does not rewrite
-`memory.db`; `graph query` can repair a stale search index before resolving
-lexical start nodes. `mem graph stats` never rebuilds implicitly, so its `dirty`
-field remains useful; run `mem graph rebuild` explicitly when inspecting stale
-counts.
+The projection records what it was built from: the `graph_revision` of
+`memory.db`, which every write to memories, semantic edges, or workflow runs
+changes; a digest of `manifest.toml`; and the graph schema version.
+Graph-dependent read commands rebuild it only when one of them no longer
+matches or the projection is missing, so a write by another process, a Git
+pull, or an artifact change is never answered from an old projection. Durable
+semantic tables are never treated as disposable materialization. Graph reads
+never write `memory.db`; `graph query` can repair a stale search index before
+resolving lexical start nodes. `mem graph stats` never rebuilds implicitly, so
+its `dirty` field, true while the projection is stale or missing, remains
+useful; run `mem graph rebuild` explicitly when inspecting stale counts.
 
 Normal rebuilds include active, unexpired memories. Superseded rows remain only
 as lineage nodes so `superseded_by` paths stay explainable; ordinary deleted and
@@ -133,10 +140,10 @@ active normal context but remains visibly ambiguous.
 
 ## Audit, retro, merge, and sync
 
-`mem audit` reports graph dirty/stale state, dangling endpoints, orphan memories,
-old pending edges, high-degree nodes, high-risk workflows without safety links,
-and artifact blast radius. Derived checks are `null` while graph materialization
-is dirty rather than pretending stale results are current.
+`mem audit` reports whether the graph projection is stale, dangling endpoints,
+orphan memories, old pending edges, high-degree nodes, high-risk workflows
+without safety links, and artifact blast radius. Derived checks are `null`
+while the projection is stale rather than pretending stale results are current.
 
 `mem retro weekly` includes pending semantic edges and graph curation
 instructions. Semantic extraction remains agent-mediated; retro does not hide an
@@ -149,3 +156,11 @@ remapped, exact event UIDs are skipped idempotently, unattested manual assertion
 are downgraded, lower-trust conflicts are rejected, and unresolved or equal-trust
 conflicts remain pending with ambiguity evidence. Materialized graph tables
 remain rebuildable.
+
+Merge checks each incoming edge with the same field rules as `graph ingest`:
+the relation allowlist, confidence labels, required evidence, the size limits
+on evidence, rationale, source spans, and tags, RFC3339 `valid_until`, edge ids,
+and safe concept ids. An edge that breaks one is left out and listed in
+`semantic_edges.rejected_invalid_edges` with the reason ingest would give,
+while the rest of the merge proceeds; a secret-like value stops the merge
+unless `--redact-secrets` was passed, as it stops ingest.

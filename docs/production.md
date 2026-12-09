@@ -136,7 +136,9 @@ There is no automatic downgrade path.
 ## Incident checklist
 
 - **Index stale or missing:** preserve `memory.db`, then run `mem reindex`.
-- **Graph dirty:** inspect `mem graph stats`, then run `mem graph rebuild`.
+- **Graph projection stale (`dirty: true`):** inspect `mem graph stats`, then
+  run `mem graph rebuild`. Both the projection and the search index are
+  derived: deleting `index/` loses nothing that a rebuild cannot restore.
 - **Unexpected schema object or integrity failure:** stop writes and restore a
   trusted backup; do not bypass validation.
 - **Rejected sync pull:** retain the error and pre-pull checkout; do not force

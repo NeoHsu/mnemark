@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, params};
 
 /// Open an existing SQLite database for reading without creating files beside
 /// it.
@@ -30,6 +30,40 @@ pub fn open_read_only_database(path: &Path) -> Result<Connection> {
         }
     }
     Ok(conn)
+}
+
+/// Attach the existing database at `path` to `conn` as `schema`, for reading.
+///
+/// The attachment opens like `conn` itself. When the directory of `path` is not
+/// writable and the database uses a WAL, it is attached again as an immutable
+/// snapshot, under the same conditions and with the same refusal of unapplied
+/// WAL changes as [`open_read_only_database`]. `schema` must be an SQL
+/// identifier the caller owns, never input. `conn` must accept URI filenames,
+/// as connections from `Connection::open` and this module do.
+pub(crate) fn attach_read_only_database(
+    conn: &Connection,
+    path: &Path,
+    schema: &str,
+) -> Result<()> {
+    let attach = |file: &str| {
+        conn.execute(&format!("ATTACH DATABASE ?1 AS {schema}"), params![file])
+            .map(|_| ())
+    };
+    match attach(&path.to_string_lossy()) {
+        Ok(()) => Ok(()),
+        #[cfg(unix)]
+        Err(probe) if needs_immutable_read(&probe) => {
+            immutable::refuse_unapplied_wal(path)?;
+            attach(&immutable::uri(path)?).with_context(|| {
+                format!(
+                    "attach {} read-only: its directory is not writable ({probe}), \
+                     and the immutable snapshot read also failed",
+                    path.display()
+                )
+            })
+        }
+        Err(error) => Err(error).with_context(|| format!("attach {}", path.display())),
+    }
 }
 
 fn read_only_flags() -> OpenFlags {
@@ -79,7 +113,7 @@ mod immutable {
             })
     }
 
-    fn refuse_unapplied_wal(path: &Path) -> Result<()> {
+    pub(super) fn refuse_unapplied_wal(path: &Path) -> Result<()> {
         let mut wal = path.as_os_str().to_owned();
         wal.push("-wal");
         let wal = PathBuf::from(wal);
@@ -123,7 +157,9 @@ mod tests {
 
     use rusqlite::Connection;
 
-    use super::{immutable, needs_immutable_read, open_read_only_database};
+    use super::{
+        attach_read_only_database, immutable, needs_immutable_read, open_read_only_database,
+    };
     use crate::error::{ErrorCode, MnemarkError};
 
     /// Restores write access on drop, so a failed assertion still lets the
@@ -206,6 +242,40 @@ mod tests {
             .map(|entry| entry.expect("entry").file_name())
             .collect();
         assert_eq!(entries, vec![std::ffi::OsString::from("memory.db")]);
+    }
+
+    #[test]
+    fn attaching_from_a_non_writable_directory_reads_a_snapshot() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = dir.path().join("store");
+        fs::create_dir(&store).expect("store dir");
+        let path = store.join("derived.db");
+        drop(wal_database(&path));
+        let main_path = dir.path().join("main.db");
+        let Some(_read_only) = ReadOnlyDir::new(&store) else {
+            return;
+        };
+
+        // A writable connection, as `Connection::open` makes, and a read-only
+        // one, as `open_read_only_database` makes, both fall back.
+        let writable = Connection::open(&main_path).expect("open main database");
+        attach_read_only_database(&writable, &path, "derived").expect("attach");
+        let facts: i64 = writable
+            .query_row("SELECT count(*) FROM derived.facts", [], |row| row.get(0))
+            .expect("read the attached facts");
+        assert_eq!(facts, 1);
+        assert!(
+            writable
+                .execute("INSERT INTO derived.facts VALUES ('x')", [])
+                .is_err()
+        );
+        let read_only = open_read_only_database(&main_path).expect("open read-only");
+        attach_read_only_database(&read_only, &path, "derived").expect("attach read-only");
+        let entries: Vec<_> = fs::read_dir(&store)
+            .expect("list store")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(entries, vec![std::ffi::OsString::from("derived.db")]);
     }
 
     #[test]

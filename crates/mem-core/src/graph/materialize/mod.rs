@@ -12,28 +12,29 @@ use anyhow::Result;
 use rusqlite::Connection;
 
 use crate::artifact::ArtifactManifest;
-use crate::db::{graph_memories, with_transaction};
-use crate::util::now;
+use crate::db::graph_memories;
 
 use super::model::*;
+use super::projection_db::{attach_for_write, built_from, current_sources, record_build};
 use super::semantic::materialize_semantic_edges;
-use super::store::{
-    count_edges_by_origin, count_table, graph_dirty, metadata_value, set_metadata, table_exists,
-};
-use super::{
-    DETERMINISTIC, GRAPH_DIRTY_KEY, GRAPH_LAST_REBUILT_AT_KEY, GRAPH_SCHEMA_VERSION,
-    GRAPH_SCHEMA_VERSION_KEY,
-};
+use super::store::{count_edges_by_origin, count_table};
+use super::{DETERMINISTIC, GRAPH_SCHEMA_VERSION};
 use artifact::add_artifact_manifest;
 use memory::{add_claim_edges, add_memory_metadata};
 use support::memory_is_active;
 use workflow::{add_workflow_edges, add_workflow_run_edges};
 
+/// Rebuild the projection in `index/graph.db` from the store. `memory.db` is
+/// only read.
 pub fn rebuild(conn: &Connection, root: &Path) -> Result<GraphRebuildReport> {
+    attach_for_write(conn, root)?;
     let manifest = ArtifactManifest::load(root)?;
-    with_transaction(conn, |conn| {
+    in_projection_transaction(conn, |conn| {
+        // The first statement takes the projection's write lock, so a second
+        // rebuild waits here instead of interleaving with this one.
         conn.execute("DELETE FROM graph_edges", [])?;
         conn.execute("DELETE FROM graph_nodes", [])?;
+        let sources = current_sources(conn, root)?;
 
         let memories = graph_memories(conn)?;
         let memory_index = memories
@@ -58,14 +59,7 @@ pub fn rebuild(conn: &Connection, root: &Path) -> Result<GraphRebuildReport> {
         }
         add_workflow_run_edges(conn, &memory_index)?;
         let semantic_edges = materialize_semantic_edges(conn)?;
-
-        set_metadata(
-            conn,
-            GRAPH_SCHEMA_VERSION_KEY,
-            &GRAPH_SCHEMA_VERSION.to_string(),
-        )?;
-        set_metadata(conn, GRAPH_DIRTY_KEY, "false")?;
-        set_metadata(conn, GRAPH_LAST_REBUILT_AT_KEY, &now())?;
+        record_build(conn, &sources)?;
 
         let nodes = count_table(conn, "graph_nodes")?;
         let edges = count_table(conn, "graph_edges")?;
@@ -81,61 +75,33 @@ pub fn rebuild(conn: &Connection, root: &Path) -> Result<GraphRebuildReport> {
     })
 }
 
-/// Rebuild the materialized graph only when its schema or source state is stale.
+/// Rebuild the projection unless it was built from the current store.
 pub fn ensure_fresh(conn: &Connection, root: &Path) -> Result<Option<GraphRebuildReport>> {
-    let schema_matches = metadata_value(conn, GRAPH_SCHEMA_VERSION_KEY)?
-        .and_then(|value| value.parse::<i64>().ok())
-        == Some(GRAPH_SCHEMA_VERSION);
-    let materialization_present =
-        table_exists(conn, "graph_nodes")? && table_exists(conn, "graph_edges")?;
-    if !materialization_present {
-        ensure_materialized_schema(conn)?;
+    attach_for_write(conn, root)?;
+    if built_from(conn, &current_sources(conn, root)?)? {
+        return Ok(None);
     }
-    if graph_dirty(conn)? || !schema_matches || !materialization_present {
-        return rebuild(conn, root).map(Some);
-    }
-    Ok(None)
+    rebuild(conn, root).map(Some)
 }
 
-fn ensure_materialized_schema(conn: &Connection) -> Result<()> {
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS graph_nodes (
-             id TEXT PRIMARY KEY,
-             kind TEXT NOT NULL,
-             label TEXT NOT NULL,
-             ref_table TEXT,
-             ref_id TEXT,
-             scope TEXT,
-             metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata) AND json_type(metadata) = 'object'),
-             origin TEXT NOT NULL CHECK (origin IN ('deterministic', 'semantic')),
-             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-         );
-         CREATE TABLE IF NOT EXISTS graph_edges (
-             id TEXT PRIMARY KEY,
-             source_node_id TEXT NOT NULL,
-             target_node_id TEXT NOT NULL,
-             relation TEXT NOT NULL,
-             confidence TEXT NOT NULL CHECK (confidence IN ('EXTRACTED', 'INFERRED', 'AMBIGUOUS')),
-             status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending', 'rejected', 'superseded')),
-             evidence TEXT,
-             source_ref TEXT,
-             scope TEXT,
-             weight REAL NOT NULL DEFAULT 1.0,
-             origin TEXT NOT NULL CHECK (origin IN ('deterministic', 'semantic')),
-             metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata) AND json_type(metadata) = 'object'),
-             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-             FOREIGN KEY(source_node_id) REFERENCES graph_nodes(id),
-             FOREIGN KEY(target_node_id) REFERENCES graph_nodes(id)
-         );
-         CREATE INDEX IF NOT EXISTS idx_graph_nodes_kind ON graph_nodes(kind);
-         CREATE INDEX IF NOT EXISTS idx_graph_nodes_label ON graph_nodes(label);
-         CREATE INDEX IF NOT EXISTS idx_graph_edges_source ON graph_edges(source_node_id);
-         CREATE INDEX IF NOT EXISTS idx_graph_edges_target ON graph_edges(target_node_id);
-         CREATE INDEX IF NOT EXISTS idx_graph_edges_relation ON graph_edges(relation);
-         CREATE INDEX IF NOT EXISTS idx_graph_edges_status ON graph_edges(status);
-         CREATE INDEX IF NOT EXISTS idx_graph_edges_confidence ON graph_edges(confidence);",
-    )?;
-    Ok(())
+/// A deferred transaction: `memory.db` is read under a snapshot while only
+/// the projection takes a write lock.
+fn in_projection_transaction<T>(
+    conn: &Connection,
+    build: impl FnOnce(&Connection) -> Result<T>,
+) -> Result<T> {
+    conn.execute_batch("BEGIN DEFERRED TRANSACTION;")?;
+    match build(conn) {
+        Ok(value) => match conn.execute_batch("COMMIT;") {
+            Ok(()) => Ok(value),
+            Err(error) => {
+                let _ = conn.execute_batch("ROLLBACK;");
+                Err(error.into())
+            }
+        },
+        Err(error) => {
+            let _ = conn.execute_batch("ROLLBACK;");
+            Err(error)
+        }
+    }
 }

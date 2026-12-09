@@ -9,17 +9,23 @@ pub(crate) fn cmd_ambiguity(app: &App, command: AmbiguityCommand) -> Result<()> 
             sanitize_secret_field(&args.memory_ids, "ambiguity memory ids", false)?;
             let memory_ids = parse_string_array(&args.memory_ids)?;
             if memory_ids.len() > 1_000 {
-                bail!("ambiguity memory_ids cannot exceed 1000 entries");
+                return Err(mem_core::error::usage(
+                    "ambiguity memory_ids cannot exceed 1000 entries",
+                ));
             }
             if args.query.len() > 10_000 {
-                bail!("ambiguity query exceeds 10000 bytes");
+                return Err(mem_core::error::usage(
+                    "ambiguity query exceeds 10000 bytes",
+                ));
             }
             if args
                 .context
                 .as_deref()
                 .is_some_and(|value| value.len() > 4_194_304)
             {
-                bail!("ambiguity context exceeds 4194304 bytes");
+                return Err(mem_core::error::usage(
+                    "ambiguity context exceeds 4194304 bytes",
+                ));
             }
             let query = sanitize_secret_field(&args.query, "ambiguity query", args.redact_secrets)?;
             let context = args
@@ -45,8 +51,6 @@ pub(crate) fn cmd_ambiguity(app: &App, command: AmbiguityCommand) -> Result<()> 
                 .and_then(Value::as_str)
                 .unwrap_or("[]");
             let memory_ids = parse_string_array(raw_memory_ids)?;
-            let mut soft_deleted = Vec::new();
-            let mut skipped_protected = Vec::new();
             let scopes = if args.scope == "auto" {
                 scope::detect_scope_set()?
             } else {
@@ -62,7 +66,9 @@ pub(crate) fn cmd_ambiguity(app: &App, command: AmbiguityCommand) -> Result<()> 
                 .as_deref()
                 .is_some_and(|value| value.len() > 65_536)
             {
-                bail!("ambiguity resolution note exceeds 65536 bytes");
+                return Err(mem_core::error::usage(
+                    "ambiguity resolution note exceeds 65536 bytes",
+                ));
             }
             let note = args
                 .note
@@ -79,60 +85,21 @@ pub(crate) fn cmd_ambiguity(app: &App, command: AmbiguityCommand) -> Result<()> 
                 )?),
                 None => None,
             };
-            let reindex_needed = with_transaction(&conn, |conn| {
-                if args.soft_delete_others {
-                    let keep_id = keep_id
-                        .as_deref()
-                        .ok_or_else(|| anyhow!("--soft-delete-others requires --keep"))?;
-                    for memory_id in memory_ids.iter().filter(|id| id.as_str() != keep_id) {
-                        let Some(memory) = memory_by_id(conn, memory_id)? else {
-                            continue;
-                        };
-                        if memory.protected {
-                            skipped_protected.push(memory.id);
-                            continue;
-                        }
-                        conn.execute(
-                            "UPDATE memories
-                             SET valid_until = ?1, updated_at = ?1, version = version + 1
-                             WHERE id = ?2",
-                            params![now, memory.id],
-                        )?;
-                        log_change(
-                            conn,
-                            &memory.id,
-                            "delete",
-                            memory.content.as_deref(),
-                            None,
-                            "ambiguity_resolve",
-                        )?;
-                        soft_deleted.push(memory.id);
-                    }
-                }
-
-                let resolution = json!({
-                    "status": "resolved",
-                    "note": &note,
-                    "keep": keep_id,
-                    "soft_deleted": soft_deleted,
-                    "skipped_protected": skipped_protected
-                })
-                .to_string();
-                conn.execute(
-                    "UPDATE ambiguities SET resolution = ?1, resolved_at = ?2 WHERE id = ?3",
-                    params![resolution, now, args.id],
-                )?;
-                if !soft_deleted.is_empty() {
-                    mem_core::graph::set_graph_dirty(conn, true)?;
-                }
-                Ok(!soft_deleted.is_empty())
+            let settlement = mem_core::memory_domain::AmbiguitySettlement {
+                id: args.id,
+                memory_ids: &memory_ids,
+                keep: keep_id.as_deref(),
+                retire_others: args.soft_delete_others,
+                note: note.as_deref(),
+            };
+            let (resolution, index_update) = memory_index::durable_write(&conn, |conn| {
+                mem_core::memory_domain::persist_ambiguity_resolution(conn, &settlement, &now)
             })?;
-            if reindex_needed {
+            let soft_deleted = resolution.soft_deleted;
+            let skipped_protected = resolution.skipped_protected;
+            if !soft_deleted.is_empty() {
                 finish_committed_index_write(
-                    memory_index::reindex_or_mark_stale(
-                        app,
-                        "rebuild index after ambiguity resolution",
-                    ),
+                    index_update.apply(&conn, &app.index_path),
                     "ambiguity resolution",
                     json!({
                         "ambiguity_id": args.id,

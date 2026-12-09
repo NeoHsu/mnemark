@@ -77,6 +77,13 @@ Read:
 3. migration tests in `crates/mem-core`
 
 Keep schema constraints, migration behavior, and import/merge behavior aligned.
+Row persistence for memory writes lives in `crates/mem-core/src/memory_domain.rs`
+and `crates/mem-core/src/memory_domain/lifecycle.rs`, and for database merges in
+`crates/mem-core/src/merge.rs`; a command handler in `mem-cli` must not write a
+durable table itself.
+Classify every new memory column in `TRACKED_MEMORY_COLUMNS`
+(`crates/mem-core/src/db/revision.rs`): a change to a tracked column must reach
+the derived views, and a test fails until the column is classified.
 
 ### Change search/indexing
 
@@ -84,7 +91,9 @@ Read:
 
 1. `crates/mem-core/src/search_index.rs`
 2. `crates/mem-core/src/search_tokenizer.rs`
-3. `docs/development.md` notes about index schema versioning
+3. `crates/mem-core/src/index.rs` for revision-checked index state, searches,
+   and the `durable_write`/`IndexUpdate` pair that every write path uses
+4. `docs/development.md` notes about index state and schema versioning
 
 Bump `INDEX_SCHEMA_VERSION` when indexed fields, field options, tokenizer
 behavior, normalization, indexed document content, or required ranking/filtering
@@ -109,7 +118,11 @@ Read:
      orchestration and memory, workflow, and artifact extraction;
    - `health.rs` for graph audit and health reports;
    - `ids.rs` and `store.rs` for shared identifiers and SQLite operations;
-   - `semantic.rs` for shared durable semantic-edge validation/persistence;
+   - `projection_db.rs` for the projection database in `index/graph.db`, how
+     it is attached, and the sources it records to decide freshness;
+   - `semantic.rs` for shared durable semantic-edge persistence;
+   - `semantic/validation.rs` for the field, review, and trust rules that
+     ingest and merge share; change a rule there, never in only one caller;
    - `semantic/ingest.rs`, `merge.rs`, `projection.rs`, or `review.rs` for
      the corresponding semantic-edge operation.
 5. `crates/mem-cli/src/commands/graph.rs`

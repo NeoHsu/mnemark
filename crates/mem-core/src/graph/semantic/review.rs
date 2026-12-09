@@ -3,11 +3,15 @@
 use super::*;
 use crate::error;
 
+/// List semantic edges for review. Endpoint labels come from the projection
+/// when the store has one; it is read as it is, without a refresh.
 pub fn review_semantic_edges(
     conn: &Connection,
+    root: &std::path::Path,
     pending_only: bool,
     ambiguous_only: bool,
 ) -> Result<GraphReviewReport> {
+    super::super::projection_db::attach_for_read(conn, root)?;
     let mut clauses = Vec::new();
     if pending_only {
         clauses.push("status = 'pending'");
@@ -100,7 +104,7 @@ pub fn set_semantic_edge_status(
                 }),
             )?;
         }
-        set_graph_dirty(conn, true)
+        Ok(())
     })?;
 
     Ok(GraphSemanticUpdateReport {

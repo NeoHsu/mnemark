@@ -19,11 +19,12 @@ the store; it does not reread raw session logs.
 8. Propose stable cross-project execution policy as a skill candidate; do not
    create or edit a skill as a retrospective side effect.
 9. Calibrate confidence:
-   - frequently accessed low confidence can become medium after review
+   - low confidence that this week's work confirmed can become medium after
+     review
    - stale medium confidence can be downgraded or marked for cleanup
 10. Resolve ambiguities when scope or newer evidence makes the answer clear.
 11. Curate every `over_budget_scopes` entry down to `per_scope_max`: merge
-    duplicates, supersede stale facts, and delete obsolete low-access memories.
+    duplicates, supersede stale facts, and delete obsolete memories.
     Raise `budget.per_scope_max` only when a scope genuinely needs more.
 12. Run `mem reconcile --scope <project-scope> --repo <checkout>` for each
     project touched this week. Judge every flagged memory and fix it with

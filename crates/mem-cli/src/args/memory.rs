@@ -1,29 +1,25 @@
 use std::path::PathBuf;
 
 use clap::{Args, ValueEnum};
+use mem_core::vocabulary::{Confidence, MemoryType, Source};
 
 pub(crate) const DEFAULT_LIMIT: usize = 20;
-pub(crate) const MEMORY_TYPES: &[&str] = &[
-    "user",
-    "feedback",
-    "project",
-    "reference",
-    "preference",
-    "workflow",
-];
-pub(crate) const MEMORY_SOURCES: &[&str] = &["manual", "agent", "daily_retro", "weekly_retro"];
-pub(crate) const CONFIDENCE_LEVELS: &[&str] = &["high", "medium", "low"];
-
 pub(crate) fn parse_memory_type(value: &str) -> Result<String, String> {
-    parse_allowed(value, MEMORY_TYPES, "memory type")
+    MemoryType::require(value)
+        .map(|value| value.to_string())
+        .map_err(|error| error.to_string())
 }
 
 pub(crate) fn parse_memory_source(value: &str) -> Result<String, String> {
-    parse_allowed(value, MEMORY_SOURCES, "memory source")
+    Source::require(value)
+        .map(|value| value.to_string())
+        .map_err(|error| error.to_string())
 }
 
 pub(crate) fn parse_confidence(value: &str) -> Result<String, String> {
-    parse_allowed(value, CONFIDENCE_LEVELS, "confidence")
+    Confidence::require(value)
+        .map(|value| value.to_string())
+        .map_err(|error| error.to_string())
 }
 
 pub(crate) fn parse_rfc3339_timestamp(value: &str) -> Result<String, String> {
@@ -142,6 +138,30 @@ pub(crate) enum OutputFormat {
     Json,
     Table,
     Compact,
+}
+
+#[derive(Args)]
+pub(crate) struct ShowArgs {
+    #[arg(
+        required = true,
+        value_name = "NAME",
+        help = "Memory name or id:<memory-id>; give several to load them together"
+    )]
+    pub(crate) names: Vec<String>,
+    #[arg(
+        long,
+        default_value = "auto",
+        help = "Scope used to resolve a name; auto = detected project, then global"
+    )]
+    pub(crate) scope: String,
+    #[arg(long, value_enum, default_value_t = ShowFormat::Json, help = "Output format")]
+    pub(crate) format: ShowFormat,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum ShowFormat {
+    Json,
+    Text,
 }
 
 #[derive(Args)]

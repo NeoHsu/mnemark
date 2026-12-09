@@ -229,6 +229,9 @@ mem --read-only query "release notes"
   changes ([Runtime Model](docs/runtime-model.md#read-only-stores)).
 - `--max-bytes` or `MNEMARK_MAX_BYTES` rejects oversized stdout before partial
   publication.
+- `--lock-timeout` or `MNEMARK_LOCK_TIMEOUT` bounds the wait for a store lock
+  another process holds; past it the command fails with the retryable `busy`
+  error instead of hanging.
 - `--json-errors` emits versioned typed error envelopes.
 
 See [Compatibility](docs/compatibility.md) and
@@ -236,8 +239,10 @@ See [Compatibility](docs/compatibility.md) and
 
 ## Agent skill
 
-The CLI and bundled skill use exact release lockstep. For an exact-version
-manual install:
+The CLI and bundled skill use exact release lockstep. The compatibility gate
+also accepts a skill from an earlier patch of the same minor release, so a
+patch upgrade of `mem` keeps installed agent wiring working. For an
+exact-version manual install:
 
 ```bash
 npx skills add https://github.com/NeoHsu/mnemark/tree/v0.11.2 --skill mnemark

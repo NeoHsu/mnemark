@@ -1,4 +1,3 @@
-use anyhow::bail;
 use mem_core::graph::{
     self, GraphConfidenceFilter, GraphDirection, GraphIngestOptions, GraphPathOptions,
     GraphQueryOptions,
@@ -18,10 +17,10 @@ pub(crate) fn cmd_graph(app: &App, command: GraphCommand) -> Result<()> {
     match command {
         GraphCommand::Rebuild => {
             let report = graph::rebuild(&conn, &app.root)?;
-            print_write_json_pretty(app, serde_json::to_value(report)?)?;
+            print_json_pretty(&serde_json::to_value(report)?)?;
         }
         GraphCommand::Stats => {
-            let report = graph::stats(&conn)?;
+            let report = graph::stats(&conn, &app.root)?;
             print_json_pretty(&report)?;
         }
         GraphCommand::Explain(args) => {
@@ -58,9 +57,9 @@ pub(crate) fn cmd_graph(app: &App, command: GraphCommand) -> Result<()> {
             let borrowed = scope_filter
                 .as_ref()
                 .map(|scopes| scopes.iter().map(String::as_str).collect::<Vec<_>>());
-            memory_index::repair_stale(app)?;
             let memory_hits = memory_index::search_hits(
-                app,
+                &conn,
+                &app.index_path,
                 &args.query,
                 false,
                 false,
@@ -134,7 +133,9 @@ pub(crate) fn cmd_graph(app: &App, command: GraphCommand) -> Result<()> {
                 .with_context(|| format!("inspect {}", args.file.display()))?
                 .len();
             if payload_bytes > 134_217_728 {
-                bail!("semantic edge payload exceeds 134217728 bytes");
+                return Err(mem_core::error::usage(
+                    "semantic edge payload exceeds 134217728 bytes",
+                ));
             }
             let content = fs::read_to_string(&args.file)
                 .with_context(|| format!("read {}", args.file.display()))?;
@@ -151,19 +152,22 @@ pub(crate) fn cmd_graph(app: &App, command: GraphCommand) -> Result<()> {
                 },
             )?;
             graph::ensure_fresh(&conn, &app.root)?;
-            print_write_json_pretty(app, serde_json::to_value(report)?)?;
+            print_json_pretty(&serde_json::to_value(report)?)?;
         }
         GraphCommand::Review(args) => {
-            let report = graph::review_semantic_edges(&conn, args.pending, args.ambiguous)?;
+            let report =
+                graph::review_semantic_edges(&conn, &app.root, args.pending, args.ambiguous)?;
             print_json_pretty(&report)?;
         }
         GraphCommand::Accept(args) => {
+            graph::ensure_fresh(&conn, &app.root)?;
             let report =
                 graph::set_semantic_edge_status(&conn, &args.edge_id, "active", None, false)?;
             graph::ensure_fresh(&conn, &app.root)?;
-            print_write_json(app, serde_json::to_value(report)?)?;
+            print_json(&serde_json::to_value(report)?)?;
         }
         GraphCommand::Reject(args) => {
+            graph::ensure_fresh(&conn, &app.root)?;
             let report = graph::set_semantic_edge_status(
                 &conn,
                 &args.edge_id,
@@ -172,7 +176,7 @@ pub(crate) fn cmd_graph(app: &App, command: GraphCommand) -> Result<()> {
                 args.redact_secrets,
             )?;
             graph::ensure_fresh(&conn, &app.root)?;
-            print_write_json(app, serde_json::to_value(report)?)?;
+            print_json(&serde_json::to_value(report)?)?;
         }
     }
     Ok(())
@@ -198,7 +202,7 @@ fn graph_scope_filter(scope_value: &str) -> Result<Option<Vec<String>>> {
     match scope_value {
         "auto" => Ok(Some(scope::detect_scope_set()?)),
         "all" => Ok(None),
-        "" => bail!("scope cannot be empty"),
+        "" => Err(mem_core::error::usage("scope cannot be empty")),
         value => {
             scope::validate_scope(value)?;
             Ok(Some(vec!["global".to_string(), value.to_string()]))

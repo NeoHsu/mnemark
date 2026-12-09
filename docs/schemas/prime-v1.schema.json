@@ -8,7 +8,53 @@
     "status": { "enum": ["ok", "no_store"] },
     "root": { "type": "string" },
     "scopes": { "type": "array", "items": { "type": "string" } },
-    "sections": { "type": "object" },
+    "sections": {
+      "type": "object",
+      "description": "Entries shown with content, by section in priority order",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["name", "type", "scope", "source", "confidence", "content"],
+          "properties": {
+            "name": { "type": "string" },
+            "type": { "type": "string" },
+            "scope": { "type": "string" },
+            "source": { "type": "string" },
+            "confidence": { "type": "string" },
+            "content": { "type": "string" },
+            "truncated": {
+              "type": "boolean",
+              "description": "True when content was shortened to fit the budget; load the record with mem show"
+            }
+          },
+          "additionalProperties": true
+        }
+      }
+    },
+    "not_shown": {
+      "type": "object",
+      "description": "Present when the budget left entries out of sections",
+      "required": ["count", "names"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 1 },
+        "names": {
+          "type": "array",
+          "description": "As many of the left-out entries as the budget could name",
+          "items": {
+            "type": "object",
+            "required": ["name", "type", "scope"],
+            "properties": {
+              "name": { "type": "string" },
+              "type": { "type": "string" },
+              "scope": { "type": "string" }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
     "graph_context": { "type": ["object", "null"] },
     "proposal_hint": { "type": "string", "minLength": 1, "maxLength": 1000 }
   },

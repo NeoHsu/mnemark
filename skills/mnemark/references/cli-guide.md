@@ -27,6 +27,7 @@ mem init --help
 mem migrate --help
 mem save --help
 mem query --help
+mem show --help
 mem prime --help
 mem doctor --help
 mem sync --help
@@ -107,12 +108,15 @@ output-file, and network effects. `--store-exists` models conditionals that
 depend on an existing database. The output is evidence about effects, not
 permission to mutate.
 
-All commands accept global `--json-errors`, `--read-only`, and
-`--max-bytes <N>` before the subcommand. Use `--read-only` when mutation would
-violate the requested outcome; never remove it merely because the CLI blocks an
-unexpected effect. `--max-bytes` spools before stdout and rejects an oversized
-response without partial machine output. `--json-errors` emits stable typed
-stderr envelopes while successful output stays unchanged.
+All commands accept global `--json-errors`, `--read-only`, `--lock-timeout`,
+and `--max-bytes <N>` before the subcommand. Use `--read-only` when mutation
+would violate the requested outcome; never remove it merely because the CLI
+blocks an unexpected effect. `--max-bytes` spools before stdout and rejects an
+oversized response without partial machine output. `--json-errors` emits stable
+typed stderr envelopes while successful output stays unchanged. A writer waits
+up to `--lock-timeout` seconds (default 30) for a lock another `mem` process
+holds, then fails with `busy` (`retryable: true`, exit 75) before starting:
+repeat that command. No other error code invites a blind retry.
 
 `MNEMARK_PROPOSAL_HINT`, set by an operator who serves the store read-only,
 enables the same guard for every store-facing command and says how to propose
@@ -180,16 +184,28 @@ mem save \
   --content "Trigger: replies. Action: omit emoji. Why: explicit user request."
 ```
 
+A scope is `global`, `project:<owner>/<repo>` on github.com, or
+`project:<host>/<path>` elsewhere, such as `project:gitlab.com/group/repo`.
+`--scope auto` derives it from `origin`, alike for SSH and HTTPS clones, or
+falls back to `global`; `mem context --detect` shows it.
+
 Supported memory types are `user`, `feedback`, `project`, `reference`,
 `preference`, and `workflow`. `manual` is protected trust and requires
 `--user-confirmed`; imported or merged unattested manual claims are downgraded.
-Secret-like durable fields reject by default. Use `--redact-secrets` only when
-replacing the detected value with `[REDACTED]` is explicitly intended.
+Secret-like durable fields reject by default with `safety_violation`;
+`details.rules` names the matching rule, such as `keyword_assignment` or
+`github_token`, never the value. References (`${DB_PASSWORD}`,
+`settings.API_KEY`), placeholders (`<token>`), and prose such as
+`token: approximately 8k` pass; reword other false matches so no value follows
+the keyword. Use `--redact-secrets` only when replacing the detected value with
+`[REDACTED]` is explicitly intended.
 
 A save may return `duplicate_found`, `similar_found`, or non-blocking quality
-warnings. Decide between skip, update, or supersede; do not force an overwrite
-without trust and intent. Semantic lifecycle mutations increment `version`, so
-use `--expected-version` when racing updates matter:
+warnings. `similar_found` lists same-scope memories sharing most of the
+wording, each with a `score` at or above the reported `threshold`. Decide
+between skip, update, or supersede; do not force an overwrite without trust and
+intent. Semantic lifecycle mutations increment `version`, so use
+`--expected-version` when racing updates matter:
 
 ```bash
 mem update no_emoji --expected-version 2 --add-tags '["style:output"]'
@@ -205,15 +221,29 @@ is not silently repaired. If a JSON error reports
 retry the write: inspect SQLite-backed state, run `mem reindex`, then decide
 whether another mutation is needed.
 
+Query text is literal and case-insensitive: `mem query "do NOT use CLI"`
+searches for those four words. Use `--raw-query` only for Tantivy syntax such
+as `name:no_emoji`; a malformed expression returns `usage`. In
+`--explain-score`, `lexical` is relative to the best row, so `1.0` can mean one
+matched word; `term_coverage` is the share of query terms the memory contains
+and `lexical_raw` the raw BM25 score. A top row with low coverage is a weak
+match.
+
 ```bash
 mem --read-only query "release" --scope auto --format compact
 mem --read-only prime
+mem --read-only show no_emoji release_policy
 mem config show
 mem reindex
 mem history no_emoji
 mem stats
 mem audit
 ```
+
+Prime shortens entries to fit its budget: one ending in `…` keeps the start
+of its Action, and names under `[not shown]` have no content. Load either in
+full with read-only `mem show <name>...` (also `id:<memory-id>`, JSON or
+`--format text`) before relying on it.
 
 `reconcile` checks remembered paths and commands without executing or editing
 them. Judge its report before any lifecycle change:
@@ -315,7 +345,9 @@ mem sync
 ```
 
 Normal sync may create a local checkpoint and perform remote fetch/merge when a
-remote exists. It does not push by default. Pass `--push` only after explicit
+remote exists. The checkpoint is committed before the network step, which runs
+without the store lock; a concurrent second sync returns `busy`. It does not
+push by default. Pass `--push` only after explicit
 approval:
 
 ```bash

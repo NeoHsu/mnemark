@@ -1,44 +1,49 @@
 //! Low-level graph persistence, row mapping, and metadata helpers.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
-use crate::util::now;
-
+use super::GRAPH_SCHEMA_VERSION;
 use super::model::{GraphEdge, GraphNode, GraphStats};
-use super::{
-    GRAPH_DIRTY_KEY, GRAPH_LAST_REBUILT_AT_KEY, GRAPH_SCHEMA_VERSION, GRAPH_SCHEMA_VERSION_KEY,
+use super::projection_db::{
+    attach_for_read, built_from, current_sources, is_available, last_rebuilt_at,
 };
 
-pub fn stats(conn: &Connection) -> Result<GraphStats> {
+/// Describe the projection as it is, without refreshing it. A store whose
+/// projection was never built reports an empty, dirty one.
+pub fn stats(conn: &Connection, root: &Path) -> Result<GraphStats> {
+    if !attach_for_read(conn, root)? {
+        return Ok(GraphStats {
+            status: "ok".to_string(),
+            schema_version: GRAPH_SCHEMA_VERSION,
+            nodes: 0,
+            edges: 0,
+            by_kind: BTreeMap::new(),
+            by_confidence: BTreeMap::new(),
+            by_status: BTreeMap::new(),
+            pending_edges: 0,
+            dirty: true,
+            last_rebuilt_at: None,
+        });
+    }
     Ok(GraphStats {
         status: "ok".to_string(),
-        schema_version: metadata_value(conn, GRAPH_SCHEMA_VERSION_KEY)?
-            .and_then(|value| value.parse::<i64>().ok())
-            .unwrap_or(GRAPH_SCHEMA_VERSION),
+        schema_version: GRAPH_SCHEMA_VERSION,
         nodes: count_table(conn, "graph_nodes")?,
         edges: count_table(conn, "graph_edges")?,
         by_kind: grouped_count(conn, "graph_nodes", "kind")?,
         by_confidence: grouped_count(conn, "graph_edges", "confidence")?,
         by_status: grouped_count(conn, "graph_edges", "status")?,
         pending_edges: count_edges_by_status(conn, "pending")?,
-        dirty: graph_dirty(conn)?,
-        last_rebuilt_at: metadata_value(conn, GRAPH_LAST_REBUILT_AT_KEY)?,
+        dirty: !built_from(conn, &current_sources(conn, root)?)?,
+        last_rebuilt_at: last_rebuilt_at(conn)?,
     })
 }
 
-pub fn graph_dirty(conn: &Connection) -> Result<bool> {
-    Ok(metadata_value(conn, GRAPH_DIRTY_KEY)?
-        .map(|value| matches!(value.as_str(), "true" | "1"))
-        .unwrap_or(false))
-}
-
-pub fn set_graph_dirty(conn: &Connection, dirty: bool) -> Result<()> {
-    set_metadata(conn, GRAPH_DIRTY_KEY, if dirty { "true" } else { "false" })
-}
 pub(super) fn count_table(conn: &Connection, table: &str) -> Result<usize> {
     let sql = format!("SELECT COUNT(*) FROM {table}");
     let count: i64 = conn.query_row(&sql, [], |row| row.get(0))?;
@@ -102,26 +107,6 @@ fn grouped_count(conn: &Connection, table: &str, column: &str) -> Result<BTreeMa
     Ok(grouped)
 }
 
-pub(super) fn metadata_value(conn: &Connection, key: &str) -> Result<Option<String>> {
-    conn.query_row(
-        "SELECT value FROM metadata WHERE key = ?1",
-        params![key],
-        |row| row.get(0),
-    )
-    .optional()
-    .map_err(Into::into)
-}
-
-pub(super) fn set_metadata(conn: &Connection, key: &str, value: &str) -> Result<()> {
-    conn.execute(
-        "INSERT INTO metadata (key, value, updated_at)
-         VALUES (?1, ?2, ?3)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-         WHERE metadata.value <> excluded.value",
-        params![key, value, now()],
-    )?;
-    Ok(())
-}
 pub(super) fn parse_json_value(raw: &str) -> Value {
     serde_json::from_str(raw).unwrap_or_else(|_| json!(raw))
 }
@@ -234,7 +219,12 @@ pub(super) fn relation_weight(relation: &str) -> f64 {
     }
 }
 
+/// The projection node `id`, or `None` when it has no such node or the
+/// connection has no projection attached (a reader before the first rebuild).
 pub(super) fn node_by_id(conn: &Connection, id: &str) -> Result<Option<GraphNode>> {
+    if !is_available(conn)? {
+        return Ok(None);
+    }
     conn.query_row(
         "SELECT id, kind, label, ref_table, ref_id, scope, metadata, origin
          FROM graph_nodes WHERE id = ?1",

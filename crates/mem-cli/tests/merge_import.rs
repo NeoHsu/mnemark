@@ -476,25 +476,25 @@ fn import_batches_transactions_across_chunk_boundaries_and_keeps_item_errors() {
     let changes: i64 = conn
         .query_row("SELECT COUNT(*) FROM changelog", [], |row| row.get(0))
         .expect("changelog count");
-    let index_dirty: String = conn
-        .query_row(
-            "SELECT value FROM metadata WHERE key = 'index_dirty'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("index dirty state");
-    let graph_dirty: String = conn
-        .query_row(
-            "SELECT value FROM metadata WHERE key = 'graph_dirty'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("graph dirty state");
     assert_eq!(memories, 501);
     assert_eq!(changes, 501);
-    assert_eq!(index_dirty, "false");
-    assert_eq!(graph_dirty, "true");
     drop(conn);
+    let doctor: Value = serde_json::from_str(&repo.run(&["doctor"])).expect("doctor json");
+    let index_check = doctor["checks"]
+        .as_array()
+        .expect("doctor checks")
+        .iter()
+        .find(|check| check["id"] == "index")
+        .expect("index check");
+    assert_eq!(
+        index_check["status"], "ok",
+        "import must leave the index current"
+    );
+    let graph: Value = serde_json::from_str(&repo.run(&["graph", "stats"])).expect("graph stats");
+    assert_eq!(
+        graph["dirty"], true,
+        "import must leave the graph projection stale"
+    );
 
     let query = repo.run(&["query", "bulk boundary payload 500", "--limit", "1"]);
     assert!(query.contains("bulk_import_0500"), "query: {query}");

@@ -1,5 +1,6 @@
 use anyhow::Result;
 use tantivy::Index;
+use tantivy::tokenizer::{LowerCaser, TextAnalyzer};
 
 #[cfg(feature = "cjk")]
 use anyhow::Context;
@@ -15,24 +16,49 @@ use lindera::mode::Mode;
 #[cfg(feature = "cjk")]
 use lindera::segmenter::Segmenter;
 
+/// Name of the analyzer that every searchable text field is indexed with.
+pub(crate) const ANALYZER_NAME: &str = "multilingual";
+
 pub(crate) fn register(index: &Index) -> Result<()> {
+    index.tokenizers().register(ANALYZER_NAME, analyzer()?);
+    Ok(())
+}
+
+/// The analyzer shared by indexing, query construction, and duplicate
+/// detection. Segmentation is followed by case folding, so `CLI`, `Cli`, and
+/// `cli` are one term. Changing this pipeline changes indexed terms and
+/// requires an `INDEX_SCHEMA_VERSION` bump.
+pub(crate) fn analyzer() -> Result<TextAnalyzer> {
     #[cfg(feature = "cjk")]
     {
         let dictionary =
             load_dictionary("embedded://cc-cedict").context("load embedded CC-CEDICT")?;
         let segmenter = Segmenter::new(Mode::Normal, dictionary, None);
-        index
-            .tokenizers()
-            .register("multilingual", LinderaTokenizer::new(segmenter));
+        Ok(TextAnalyzer::builder(LinderaTokenizer::new(segmenter))
+            .filter(LowerCaser)
+            .build())
     }
     #[cfg(not(feature = "cjk"))]
     {
         use tantivy::tokenizer::SimpleTokenizer;
-        index
-            .tokenizers()
-            .register("multilingual", SimpleTokenizer::default());
+        Ok(TextAnalyzer::builder(SimpleTokenizer::default())
+            .filter(LowerCaser)
+            .build())
     }
-    Ok(())
+}
+
+/// Searchable terms of `text`: analyzer tokens that carry at least one
+/// letter or digit. Whitespace and punctuation tokens are dropped.
+pub(crate) fn terms(analyzer: &mut TextAnalyzer, text: &str) -> Vec<String> {
+    let mut stream = analyzer.token_stream(text);
+    let mut terms = Vec::new();
+    while stream.advance() {
+        let token = stream.token().text.trim();
+        if token.chars().any(char::is_alphanumeric) {
+            terms.push(token.to_string());
+        }
+    }
+    terms
 }
 
 #[cfg(feature = "cjk")]
@@ -99,5 +125,65 @@ impl TokenStream for LinderaTokenStream {
 
     fn token_mut(&mut self) -> &mut Token {
         &mut self.current
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all_tokens(text: &str) -> Vec<String> {
+        let mut analyzer = analyzer().expect("analyzer");
+        let mut stream = analyzer.token_stream(text);
+        let mut tokens = Vec::new();
+        while stream.advance() {
+            tokens.push(stream.token().text.clone());
+        }
+        tokens
+    }
+
+    fn searchable_terms(text: &str) -> Vec<String> {
+        terms(&mut analyzer().expect("analyzer"), text)
+    }
+
+    #[test]
+    fn analyzer_folds_letter_case() {
+        assert_eq!(
+            searchable_terms("Do NOT use the GitHub CLI"),
+            ["do", "not", "use", "the", "github", "cli"]
+        );
+        assert_eq!(searchable_terms("ÉCOLE Straße"), ["école", "straße"]);
+    }
+
+    #[test]
+    fn analyzer_keeps_operator_words_as_ordinary_terms() {
+        assert_eq!(
+            searchable_terms("emoji AND release OR notes NOT IN draft"),
+            [
+                "emoji", "and", "release", "or", "notes", "not", "in", "draft"
+            ]
+        );
+    }
+
+    #[test]
+    fn terms_drop_punctuation_but_keep_every_word_and_number() {
+        assert_eq!(
+            searchable_terms("rust_tests_env v0.11.2: run `cargo test`!"),
+            [
+                "rust", "tests", "env", "v", "0", "11", "2", "run", "cargo", "test"
+            ]
+        );
+        // The index itself keeps punctuation tokens, which is what lets an
+        // identifier match as a phrase.
+        assert_eq!(all_tokens("rust_tests"), ["rust", "_", "tests"]);
+    }
+
+    #[cfg(feature = "cjk")]
+    #[test]
+    fn analyzer_segments_chinese_and_folds_embedded_latin_words() {
+        assert_eq!(
+            searchable_terms("驗證備份、Checksum 與回滾流程"),
+            ["驗證", "備份", "checksum", "與", "回", "滾", "流程"]
+        );
     }
 }

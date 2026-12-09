@@ -3,6 +3,8 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
 
+use mem_core::app::{LockMode, with_file_lock, with_store_lock};
+
 const GITIGNORE_LINES: &[&str] = &[
     "index/",
     ".mem.lock",
@@ -17,6 +19,10 @@ const GITIGNORE_LINES: &[&str] = &[
 /// conflict is resolved by keeping the local db and semantically merging the
 /// remote copy through the same merge logic as `mem merge`, so same-name
 /// conflicts end up as ambiguity records instead of clobbered rows.
+///
+/// Locking: the store lock is held around each local step and released while
+/// git talks to the remote, so a slow or unreachable remote never keeps other
+/// sessions from writing. A lock of its own keeps two syncs from interleaving.
 pub(crate) fn cmd_sync(app: &App, args: SyncArgs) -> Result<()> {
     validate_git_remote_name(&args.remote)?;
     if args
@@ -24,7 +30,9 @@ pub(crate) fn cmd_sync(app: &App, args: SyncArgs) -> Result<()> {
         .as_deref()
         .is_some_and(|message| message.len() > 10_000)
     {
-        bail!("sync commit message exceeds 10000 bytes");
+        return Err(mem_core::error::usage(
+            "sync commit message exceeds 10000 bytes",
+        ));
     }
     app.require_schema()?;
     let root = &app.root;
@@ -48,14 +56,10 @@ pub(crate) fn cmd_sync(app: &App, args: SyncArgs) -> Result<()> {
         );
     }
 
-    // symbolic-ref works even on a freshly initialized repo with no commits.
-    let branch = git_capture(root, &["symbolic-ref", "--short", "HEAD"])?
-        .trim()
-        .to_string();
-    let remote_url = git_capture(root, &["remote", "get-url", &args.remote]).ok();
-    validate_sync_secrets(app)?;
-
     if args.dry_run {
+        let branch = current_branch(root)?;
+        let remote_configured = remote_is_configured(root, &args.remote);
+        validate_sync_secrets(app)?;
         let dirty = git_capture(root, &["status", "--porcelain"])?;
         let dirty_files = dirty.lines().count();
         return print_json_pretty(&json!({
@@ -63,40 +67,126 @@ pub(crate) fn cmd_sync(app: &App, args: SyncArgs) -> Result<()> {
             "root": root.display().to_string(),
             "branch": branch,
             "remote": args.remote,
-            "remote_configured": remote_url.is_some(),
+            "remote_configured": remote_configured,
             "dirty_files": dirty_files
         }));
     }
 
-    // Mutating sync begins only after the dry-run return above. Fold any WAL
-    // content into memory.db before git sees it so the committed file is whole.
+    let sync_lock = git_capture(root, &["rev-parse", "--git-path", "mnemark-sync.lock"])?;
+    let sync_lock = root.join(sync_lock.trim());
+    with_file_lock(
+        &sync_lock,
+        LockMode::Exclusive,
+        app.lock_timeout,
+        "sync",
+        || run_sync(app, &args),
+    )
+}
+
+/// What the store held when the sync started, now committed.
+struct LocalCheckpoint {
+    branch: String,
+    remote_configured: bool,
+    committed: bool,
+}
+
+/// What integrating the fetched history did to the store.
+struct Integration {
+    remote_exists: bool,
+    pulled: bool,
+    committed: bool,
+    merge_report: Value,
+}
+
+fn run_sync(app: &App, args: &SyncArgs) -> Result<()> {
+    let root = &app.root;
+    let local = with_store_lock(app, LockMode::Exclusive, || {
+        let branch = current_branch(root)?;
+        let remote_configured = remote_is_configured(root, &args.remote);
+        let committed = commit_local_state(app, args)?;
+        Ok(LocalCheckpoint {
+            branch,
+            remote_configured,
+            committed,
+        })
+    })?;
+    if !local.remote_configured {
+        return print_json_pretty(&json!({
+            "status": "local_only",
+            "committed": local.committed,
+            "detail": format!("no `{}` remote; add one to enable pull/push", args.remote)
+        }));
+    }
+
+    // The store is unlocked while git waits on the remote.
+    git_run(root, &["fetch", &args.remote])?;
+
+    let integration = with_store_lock(app, LockMode::Exclusive, || {
+        integrate_fetched(app, args, &local.branch)
+    })?;
+
+    let mut pushed = false;
+    if args.push && !args.no_push {
+        let push_args: Vec<&str> = if integration.remote_exists {
+            vec!["push", &args.remote, &local.branch]
+        } else {
+            vec!["push", "-u", &args.remote, &local.branch]
+        };
+        git_run(root, &push_args)?;
+        pushed = true;
+    }
+
+    print_json_pretty(&json!({
+        "status": "synced",
+        "branch": local.branch,
+        "committed": local.committed || integration.committed,
+        "pulled": integration.pulled,
+        "merge": integration.merge_report,
+        "pushed": pushed
+    }))
+}
+
+/// Commits everything the store holds now, after checking that none of it
+/// holds a secret. Returns whether there was anything to commit. Runs under
+/// the store lock.
+fn commit_local_state(app: &App, args: &SyncArgs) -> Result<bool> {
+    let root = &app.root;
+    validate_sync_secrets(app)?;
+    // Fold any WAL content into memory.db before git sees it so the committed
+    // file is whole.
     checkpoint_database(app, "before sync")?;
     ensure_gitignore(root)?;
 
     git_run(root, &["add", "-A"])?;
-    let staged = !git_ok(root, &["diff", "--cached", "--quiet"])?;
-    let mut committed = false;
-    if staged {
-        let message = args
-            .message
-            .clone()
-            .unwrap_or_else(|| format!("mem sync: {}", now()));
-        git_run(root, &["commit", "-m", &message])?;
-        committed = true;
+    if git_ok(root, &["diff", "--cached", "--quiet"])? {
+        return Ok(false);
     }
+    let message = args
+        .message
+        .clone()
+        .unwrap_or_else(|| format!("mem sync: {}", now()));
+    git_run(root, &["commit", "-m", &message])?;
+    Ok(true)
+}
 
-    let Some(_) = remote_url else {
-        return print_json_pretty(&json!({
-            "status": "local_only",
-            "committed": committed,
-            "detail": format!("no `{}` remote; add one to enable pull/push", args.remote)
-        }));
-    };
+/// Brings the history the fetch found into the store. Runs under the store
+/// lock.
+fn integrate_fetched(app: &App, args: &SyncArgs, branch: &str) -> Result<Integration> {
+    let root = &app.root;
+    // Other sessions were free to write while the fetch ran. What they wrote
+    // is committed first: git will not merge over an uncommitted memory.db.
+    checkpoint_database(app, "before merging fetched changes")?;
+    let mut committed = false;
+    if !git_capture(root, &["status", "--porcelain"])?
+        .trim()
+        .is_empty()
+    {
+        committed = commit_local_state(app, args)?;
+    }
 
     let pre_pull_head = git_capture(root, &["rev-parse", "--verify", "HEAD"])
         .ok()
         .map(|head| head.trim().to_string());
-    git_run(root, &["fetch", &args.remote])?;
     let remote_ref = format!("{}/{}", args.remote, branch);
     let remote_exists = git_ok(root, &["rev-parse", "--verify", "--quiet", &remote_ref])?;
 
@@ -104,8 +194,8 @@ pub(crate) fn cmd_sync(app: &App, args: SyncArgs) -> Result<()> {
     let mut pulled = false;
     let head_exists = git_ok(root, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
     if remote_exists && !head_exists {
-        // Empty local history: adopt the remote branch as-is.
-        git_run(root, &["pull", &args.remote, &branch])?;
+        // Empty local history: adopt the fetched branch as-is.
+        git_run(root, &["merge", "--ff-only", &remote_ref])?;
         pulled = true;
     } else if remote_exists {
         let behind: usize = git_capture(
@@ -130,8 +220,9 @@ pub(crate) fn cmd_sync(app: &App, args: SyncArgs) -> Result<()> {
                 fs::remove_file(root.join("memory.db-wal")).ok();
                 fs::remove_file(root.join("memory.db-shm")).ok();
                 fs::remove_dir_all(&app.index_path).ok();
-                let _ =
-                    memory_index::reindex_or_mark_stale(app, "restore index after rejected pull");
+                let _ = app
+                    .conn()
+                    .and_then(|conn| memory_index::rebuild(&conn, &app.index_path));
             }
             return Err(error).context("reject pulled store state; restored the pre-pull checkout");
         }
@@ -146,25 +237,24 @@ pub(crate) fn cmd_sync(app: &App, args: SyncArgs) -> Result<()> {
         }
     }
 
-    let mut pushed = false;
-    if args.push && !args.no_push {
-        let push_args: Vec<&str> = if remote_exists {
-            vec!["push", &args.remote, &branch]
-        } else {
-            vec!["push", "-u", &args.remote, &branch]
-        };
-        git_run(root, &push_args)?;
-        pushed = true;
-    }
+    Ok(Integration {
+        remote_exists,
+        pulled,
+        committed,
+        merge_report,
+    })
+}
 
-    print_json_pretty(&json!({
-        "status": "synced",
-        "branch": branch,
-        "committed": committed,
-        "pulled": pulled,
-        "merge": merge_report,
-        "pushed": pushed
-    }))
+/// The checked-out branch; `symbolic-ref` also answers on a freshly
+/// initialized repository with no commits.
+fn current_branch(root: &Path) -> Result<String> {
+    Ok(git_capture(root, &["symbolic-ref", "--short", "HEAD"])?
+        .trim()
+        .to_string())
+}
+
+fn remote_is_configured(root: &Path, remote: &str) -> bool {
+    git_capture(root, &["remote", "get-url", remote]).is_ok()
 }
 
 fn resolve_db_conflict(
@@ -234,7 +324,9 @@ fn validate_git_remote_name(remote: &str) -> Result<()> {
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
     {
-        bail!("invalid git remote name: {remote:?}");
+        return Err(mem_core::error::usage(format!(
+            "invalid git remote name: {remote:?}"
+        )));
     }
     Ok(())
 }
@@ -249,7 +341,9 @@ fn validate_pulled_store(app: &App) -> Result<()> {
     mem_core::db::validate_store_schema_objects(&conn)?;
     drop(conn);
     validate_sync_secrets(app)?;
-    memory_index::reindex_or_mark_stale(app, "rebuild index after sync pull")
+    memory_index::refresh(&app.conn()?, &app.index_path)
+        .context("rebuild the search index after the pull")?;
+    Ok(())
 }
 
 fn validate_sync_secrets(app: &App) -> Result<()> {
@@ -333,11 +427,17 @@ fn checkpoint_database(app: &App, context: &str) -> Result<()> {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })?;
     if busy != 0 || wal_frames != checkpointed_frames {
-        bail!(
-            "cannot checkpoint memory.db safely {context}: busy={busy}, \
-             wal_frames={wal_frames}, checkpointed_frames={checkpointed_frames}; retry after \
-             other writers exit"
-        );
+        return Err(mem_core::error::busy(
+            format!(
+                "cannot checkpoint memory.db safely {context}: busy={busy}, \
+                 wal_frames={wal_frames}, checkpointed_frames={checkpointed_frames}; another \
+                 process is still reading or writing the store. Retry after it exits"
+            ),
+            json!({
+                "wal_frames": wal_frames,
+                "checkpointed_frames": checkpointed_frames
+            }),
+        ));
     }
     Ok(())
 }

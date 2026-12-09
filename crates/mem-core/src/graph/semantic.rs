@@ -12,13 +12,14 @@ use crate::db::{
     resolve_ambiguity_record, with_transaction,
 };
 use crate::error;
-use crate::util::{normalize_rfc3339, now, sanitize_secret_field, source_priority, strip_secrets};
+use crate::util::{
+    normalize_rfc3339, now, sanitize_secret_field, sanitize_secret_json, source_priority,
+};
 
 use super::ids::{artifact_node_id, memory_node_id, stable_hash_hex, workflow_step_node_id};
 use super::model::*;
 use super::store::{
-    insert_edge, insert_simple_node, node_by_id, parse_json_value, relation_weight,
-    set_graph_dirty, table_exists,
+    insert_edge, insert_simple_node, node_by_id, parse_json_value, relation_weight, table_exists,
 };
 use super::{GRAPH_SCHEMA_VERSION, SEMANTIC, SEMANTIC_RELATIONS};
 
@@ -28,12 +29,14 @@ mod projection;
 mod review;
 #[cfg(test)]
 mod tests;
+mod validation;
 
 pub use ingest::ingest_semantic_edges;
 use ingest::validate_concept_node_id;
 pub use merge::merge_semantic_edges;
 pub(super) use projection::materialize_semantic_edges;
 pub use review::{review_semantic_edges, set_semantic_edge_status};
+use validation::{EdgeFields, lower_trust, requires_review, unattested_manual};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -90,59 +93,6 @@ fn validate_semantic_edge_id(id: &str) -> std::result::Result<String, String> {
         ));
     }
     Ok(trimmed.to_string())
-}
-
-fn normalized_json_array(value: &Value) -> std::result::Result<Value, String> {
-    if value.is_null() {
-        return Ok(json!([]));
-    }
-    if !value.is_array() {
-        return Err("source_spans must be an array".to_string());
-    }
-    Ok(strip_json_secrets(value))
-}
-
-fn normalized_string_array(value: &Value) -> std::result::Result<Value, String> {
-    if value.is_null() {
-        return Ok(json!([]));
-    }
-    let Some(array) = value.as_array() else {
-        return Err("tags must be an array".to_string());
-    };
-    let mut tags = Vec::with_capacity(array.len());
-    for item in array {
-        let Some(tag) = item.as_str() else {
-            return Err("tags must be an array of strings".to_string());
-        };
-        tags.push(strip_secrets(tag).map_err(|err| err.to_string())?);
-    }
-    Ok(json!(tags))
-}
-
-fn sanitize_json_secrets(value: &Value, field: &str, allow_redaction: bool) -> Result<Value> {
-    let redacted = strip_json_secrets(value);
-    if redacted != *value && !allow_redaction {
-        return Err(error::safety_violation(format!(
-            "secret-like value detected in {field}; merge rejected. \
-             Remove the secret or pass --redact-secrets explicitly"
-        )));
-    }
-    Ok(redacted)
-}
-
-fn strip_json_secrets(value: &Value) -> Value {
-    match value {
-        Value::String(value) => strip_secrets(value)
-            .map(Value::String)
-            .unwrap_or_else(|_| Value::String("[REDACTED]".to_string())),
-        Value::Array(values) => Value::Array(values.iter().map(strip_json_secrets).collect()),
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, value)| (key.clone(), strip_json_secrets(value)))
-                .collect(),
-        ),
-        other => other.clone(),
-    }
 }
 
 fn semantic_edge_by_id(conn: &Connection, id: &str) -> Result<Option<ExistingSemanticEdge>> {
@@ -263,7 +213,7 @@ fn generated_by_for_source(source: &str) -> &'static str {
 
 fn ensure_pending_edge_ambiguity(
     conn: &Connection,
-    input: &SemanticEdgeInput,
+    input: &EdgeFields,
     source_ref: &str,
     target_ref: &str,
     existing_ambiguity_id: Option<i64>,
@@ -447,10 +397,6 @@ fn update_semantic_edge_from_merge(
     target_ref: &str,
     incoming: &GraphSemanticEdgeRow,
     status: &str,
-    evidence: &str,
-    rationale: Option<&str>,
-    source_spans: &Value,
-    tags: &Value,
     ambiguity_id: Option<i64>,
 ) -> Result<()> {
     conn.execute(
@@ -467,10 +413,10 @@ fn update_semantic_edge_from_merge(
             incoming.relation,
             incoming.confidence,
             status,
-            evidence,
-            rationale,
-            source_spans.to_string(),
-            tags.to_string(),
+            incoming.evidence,
+            incoming.rationale,
+            incoming.source_spans.to_string(),
+            incoming.tags.to_string(),
             incoming.generated_by,
             incoming.source,
             incoming.user_confirmed_at,

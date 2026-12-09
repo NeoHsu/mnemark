@@ -3,6 +3,9 @@ use std::collections::{HashMap, HashSet};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
+use super::validation::{
+    MAX_EVIDENCE_CHARS, MAX_RATIONALE_CHARS, MAX_SOURCE_SPANS_BYTES, MAX_TAGS,
+};
 use super::*;
 use crate::graph::{GRAPH_SCHEMA_VERSION, GraphIngestOptions};
 
@@ -11,6 +14,7 @@ fn initialized_connection() -> Connection {
     conn.execute_batch(include_str!("../../../../../schema/memory-schema.sql"))
         .expect("apply schema");
     crate::db::migrate_schema(&conn).expect("initialize metadata");
+    crate::graph::projection_db::attach_in_memory(&conn).expect("attach projection");
     conn
 }
 
@@ -144,11 +148,12 @@ fn ingest_rejects_invalid_payloads_edges_and_unredacted_secrets() {
             "tags": ["ok", 1]
         }]
     });
-    assert!(
-        ingest_semantic_edges(&conn, malformed_tags, options("agent", false))
-            .expect_err("non-string tag")
-            .to_string()
-            .contains("array of strings")
+    let report = ingest_semantic_edges(&conn, malformed_tags, options("agent", false))
+        .expect("a malformed edge is rejected on its own");
+    assert_eq!(report.rejected, 1);
+    assert_eq!(
+        report.results[0].reason.as_deref(),
+        Some("tags must be an array of strings")
     );
 
     let malformed_spans = json!({
@@ -164,11 +169,12 @@ fn ingest_rejects_invalid_payloads_edges_and_unredacted_secrets() {
             "tags": []
         }]
     });
-    assert!(
-        ingest_semantic_edges(&conn, malformed_spans, options("agent", false))
-            .expect_err("non-array spans")
-            .to_string()
-            .contains("source_spans must be an array")
+    let report = ingest_semantic_edges(&conn, malformed_spans, options("agent", false))
+        .expect("a malformed edge is rejected on its own");
+    assert_eq!(report.rejected, 1);
+    assert_eq!(
+        report.results[0].reason.as_deref(),
+        Some("source_spans must be an array")
     );
 
     let secret = ["token", ": ", "abcdefgh", "12345678"].concat();
@@ -669,15 +675,319 @@ fn merge_rejects_or_redacts_secrets_and_enforces_resource_limits() {
         "agent",
         None,
     );
-    let error = merge_semantic_edges(
+    let report = merge(
         &oversized_target,
         &oversized_incoming,
+        &HashMap::new(),
+        &HashSet::new(),
+        true,
+        false,
+    );
+    assert_eq!(report.imported, 0);
+    assert_eq!(report.rejected_invalid, 1);
+    assert_eq!(report.rejected_invalid_edges[0].id, "oversized");
+    assert_eq!(
+        report.rejected_invalid_edges[0].reason,
+        "evidence exceeds 20000 characters"
+    );
+    let stored: i64 = oversized_target
+        .query_row("SELECT COUNT(*) FROM graph_semantic_edges", [], |row| {
+            row.get(0)
+        })
+        .expect("count edges");
+    assert_eq!(stored, 0);
+}
+
+/// What ingest and merge must both do with an edge.
+#[derive(Debug)]
+enum Expected {
+    Accepted,
+    /// Only this edge is left out, for a reason that contains the text.
+    Rejected(&'static str),
+    /// The whole operation stops with an error that contains the text.
+    Stopped(&'static str),
+}
+
+/// A store whose semantic edge table has no constraints, the way an older or
+/// damaged store can hold values that ingest would never write.
+fn unconstrained_incoming_store() -> Connection {
+    let conn = Connection::open_in_memory().expect("open incoming database");
+    conn.execute_batch(
+        "CREATE TABLE graph_semantic_edges (
+             id TEXT, source_ref TEXT, target_ref TEXT, relation TEXT, confidence TEXT,
+             status TEXT, evidence TEXT, rationale TEXT, source_spans TEXT, tags TEXT,
+             generated_by TEXT, source TEXT, user_confirmed_at TEXT, created_at TEXT,
+             updated_at TEXT, valid_until TEXT, ambiguity_id INTEGER, version INTEGER
+         );",
+    )
+    .expect("create incoming edge table");
+    conn
+}
+
+fn merge_outcome(input: &Value) -> std::result::Result<GraphSemanticMergeReport, String> {
+    let incoming = unconstrained_incoming_store();
+    let text = |field: &str| input[field].as_str().map(str::to_string);
+    incoming
+        .execute(
+            "INSERT INTO graph_semantic_edges
+             (id, source_ref, target_ref, relation, confidence, status, evidence, rationale,
+              source_spans, tags, generated_by, source, created_at, updated_at, valid_until,
+              version)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'active', ?6, ?7, ?8, ?9, 'agent', 'agent',
+                     '2026-08-04T00:00:00Z', '2026-08-04T00:00:00Z', ?10, 1)",
+            params![
+                text("id"),
+                text("source"),
+                text("target"),
+                text("relation"),
+                text("confidence"),
+                text("evidence"),
+                text("rationale"),
+                input["source_spans"].to_string(),
+                input["tags"].to_string(),
+                text("valid_until"),
+            ],
+        )
+        .expect("insert incoming edge");
+    merge_semantic_edges(
+        &initialized_connection(),
+        &incoming,
         &HashMap::new(),
         &HashMap::new(),
         &HashSet::new(),
         true,
         false,
     )
-    .expect_err("oversized evidence must fail");
-    assert!(error.to_string().contains("exceeds 20000 characters"));
+    .map_err(|error| error.to_string())
+}
+
+#[test]
+fn ingest_and_merge_accept_and_reject_the_same_edges() {
+    let base = || {
+        json!({
+            "id": "shared_case",
+            "source": "concept:alpha",
+            "target": "concept:beta",
+            "relation": "related_to",
+            "confidence": "EXTRACTED",
+            "evidence": "Both notes describe the release checklist.",
+            "rationale": null,
+            "source_spans": [],
+            "tags": [],
+            "valid_until": null
+        })
+    };
+    let with = |field: &str, value: Value| {
+        let mut edge = base();
+        edge[field] = value;
+        edge
+    };
+    let secret = ["token", ": ", "abcdefgh", "12345678"].concat();
+    let assignment = ["password", "=", "Zx81kQm2", "Lp"].concat();
+    let cases = [
+        ("valid edge", base(), Expected::Accepted),
+        (
+            "evidence at its limit",
+            with("evidence", json!("e".repeat(MAX_EVIDENCE_CHARS))),
+            Expected::Accepted,
+        ),
+        (
+            "tags at their limit",
+            with("tags", json!(vec!["tag"; MAX_TAGS])),
+            Expected::Accepted,
+        ),
+        (
+            "an expiry",
+            with("valid_until", json!("2030-01-01T00:00:00Z")),
+            Expected::Accepted,
+        ),
+        (
+            "relation outside the allowlist",
+            with("relation", json!("owns")),
+            Expected::Rejected("relation is not allowlisted: owns"),
+        ),
+        (
+            "unknown confidence",
+            with("confidence", json!("CERTAIN")),
+            Expected::Rejected("invalid confidence: CERTAIN"),
+        ),
+        (
+            "blank evidence",
+            with("evidence", json!("   ")),
+            Expected::Rejected("evidence is required"),
+        ),
+        (
+            "evidence over its limit",
+            with("evidence", json!("e".repeat(MAX_EVIDENCE_CHARS + 1))),
+            Expected::Rejected("evidence exceeds 20000 characters"),
+        ),
+        (
+            "rationale over its limit",
+            with("rationale", json!("r".repeat(MAX_RATIONALE_CHARS + 1))),
+            Expected::Rejected("rationale exceeds 10000 characters"),
+        ),
+        (
+            "source spans that are not an array",
+            with("source_spans", json!({"path": "README.md"})),
+            Expected::Rejected("source_spans must be an array"),
+        ),
+        (
+            "source spans over their limit",
+            with(
+                "source_spans",
+                json!([{"path": "s".repeat(MAX_SOURCE_SPANS_BYTES)}]),
+            ),
+            Expected::Rejected("source_spans exceeds 100000 bytes"),
+        ),
+        (
+            "tags over their limit",
+            with("tags", json!(vec!["tag"; MAX_TAGS + 1])),
+            Expected::Rejected("tags cannot exceed 100 entries"),
+        ),
+        (
+            "a tag that is not a string",
+            with("tags", json!(["ok", 1])),
+            Expected::Rejected("tags must be an array of strings"),
+        ),
+        (
+            "tags that are not an array",
+            with("tags", json!("release")),
+            Expected::Rejected("tags must be an array"),
+        ),
+        (
+            "an expiry that is not a timestamp",
+            with("valid_until", json!("next week")),
+            Expected::Rejected("invalid valid_until"),
+        ),
+        (
+            "an id with whitespace",
+            with("id", json!("two words")),
+            Expected::Rejected("whitespace"),
+        ),
+        (
+            "a concept label that is not snake_case",
+            with("source", json!("concept:Release Notes")),
+            Expected::Rejected("unsafe concept endpoint"),
+        ),
+        (
+            "a blank endpoint",
+            with("target", json!(" ")),
+            Expected::Rejected("target endpoint is required"),
+        ),
+        (
+            "a secret in the evidence",
+            with("evidence", json!(format!("rotate with {secret}"))),
+            Expected::Stopped("secret-like value detected in semantic edge evidence"),
+        ),
+        (
+            "a secret in the tags",
+            with("tags", json!([secret])),
+            Expected::Stopped("secret-like value detected in semantic edge tags"),
+        ),
+        (
+            "a secret in the source spans",
+            with("source_spans", json!([{"note": assignment}])),
+            Expected::Stopped("secret-like value detected in semantic edge source_spans"),
+        ),
+        (
+            "a secret in the relation",
+            with("relation", json!(assignment)),
+            Expected::Stopped("secret-like value detected in semantic edge relation"),
+        ),
+    ];
+
+    for (name, input, expected) in cases {
+        let ingested = ingest_semantic_edges(
+            &initialized_connection(),
+            json!({"schema_version": GRAPH_SCHEMA_VERSION, "edges": [input.clone()]}),
+            options("agent", false),
+        )
+        .map_err(|error| error.to_string());
+        let merged = merge_outcome(&input);
+        match expected {
+            Expected::Accepted => {
+                let ingested = ingested.unwrap_or_else(|error| panic!("{name}: ingest {error}"));
+                let merged = merged.unwrap_or_else(|error| panic!("{name}: merge {error}"));
+                assert_eq!(ingested.inserted, 1, "{name}: {ingested:?}");
+                assert_eq!(merged.imported, 1, "{name}: {merged:?}");
+            }
+            Expected::Rejected(reason) => {
+                let ingested = ingested.unwrap_or_else(|error| panic!("{name}: ingest {error}"));
+                let merged = merged.unwrap_or_else(|error| panic!("{name}: merge {error}"));
+                assert_eq!(ingested.rejected, 1, "{name}: {ingested:?}");
+                let ingest_reason = ingested.results[0].reason.as_deref().unwrap_or_default();
+                assert!(ingest_reason.contains(reason), "{name}: {ingest_reason}");
+                assert_eq!(merged.rejected_invalid, 1, "{name}: {merged:?}");
+                assert_eq!(merged.imported, 0, "{name}: {merged:?}");
+                let merge_reason = &merged.rejected_invalid_edges[0].reason;
+                assert_eq!(merge_reason, ingest_reason, "{name}");
+            }
+            Expected::Stopped(message) => {
+                let ingest_error = ingested.expect_err(name);
+                let merge_error = merged.expect_err(name);
+                assert!(ingest_error.contains(message), "{name}: {ingest_error}");
+                assert!(merge_error.contains(message), "{name}: {merge_error}");
+                assert!(!ingest_error.contains("abcdefgh12345678"), "{name}");
+                assert!(!merge_error.contains("Zx81kQm2Lp"), "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn review_and_trust_rules_are_shared() {
+    // Uncertain edges wait for review unless a review already accepted them;
+    // an edge between two projects waits unless a person vouched for it.
+    assert!(requires_review("AMBIGUOUS", "agent", false, false));
+    assert!(!requires_review("AMBIGUOUS", "agent", false, true));
+    assert!(!requires_review("INFERRED", "agent", false, false));
+    assert!(requires_review("EXTRACTED", "agent", true, true));
+    assert!(requires_review("EXTRACTED", "daily_retro", true, false));
+    assert!(!requires_review("EXTRACTED", "manual", true, false));
+    assert!(requires_review("AMBIGUOUS", "manual", true, false));
+
+    assert!(unattested_manual("manual", false));
+    assert!(!unattested_manual("manual", true));
+    assert!(!unattested_manual("agent", false));
+
+    assert!(lower_trust("agent", "manual"));
+    assert!(lower_trust("daily_retro", "agent"));
+    assert!(!lower_trust("agent", "agent"));
+    assert!(!lower_trust("manual", "weekly_retro"));
+}
+
+#[test]
+fn a_redacted_secret_never_reaches_the_review_record() {
+    let conn = initialized_connection();
+    let secret = ["token", ": ", "abcdefgh", "12345678"].concat();
+    let mut redacting = options("agent", false);
+    redacting.allow_secret_redaction = true;
+    let report = ingest_one(
+        &conn,
+        edge(
+            None,
+            "concept:alpha",
+            "concept:beta",
+            "related_to",
+            "AMBIGUOUS",
+            &format!("rotate with {secret}"),
+        ),
+        redacting,
+    );
+    assert_eq!(report.inserted, 1);
+    assert_eq!(report.pending, 1);
+
+    let stored: (String, String) = conn
+        .query_row(
+            "SELECT edge.evidence, ambiguity.context
+             FROM graph_semantic_edges AS edge
+             JOIN ambiguities AS ambiguity ON ambiguity.id = edge.ambiguity_id",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("pending edge and its review record");
+    assert_eq!(stored.0, "rotate with [REDACTED]");
+    let context: Value = serde_json::from_str(&stored.1).expect("review context");
+    assert_eq!(context["evidence"], "rotate with [REDACTED]");
+    assert!(!stored.1.contains("abcdefgh12345678"));
 }

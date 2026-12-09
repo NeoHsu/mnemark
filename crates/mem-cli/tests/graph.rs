@@ -12,31 +12,51 @@ fn save_reference(repo: &TestRepo, name: &str, tags: &str, content: &str) {
     repo.run(&["save", "--name", name, "--tags", tags, "--content", content]);
 }
 
+fn table_count(conn: &Connection, table: &str) -> i64 {
+    conn.query_row(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        [table],
+        |row| row.get(0),
+    )
+    .expect("table exists query")
+}
+
 #[test]
-fn graph_schema_is_created_on_init() {
+fn durable_graph_tables_stay_in_the_store_and_the_projection_outside_it() {
     let repo = TestRepo::new("graph-schema");
     repo.run(&["init"]);
-    let conn = Connection::open(repo.join("memory.db")).expect("open db");
+    let store = Connection::open(repo.join("memory.db")).expect("open db");
+    for table in ["graph_semantic_edges", "graph_semantic_edge_revisions"] {
+        assert_eq!(
+            table_count(&store, table),
+            1,
+            "missing durable table {table}"
+        );
+    }
+    for table in ["graph_nodes", "graph_edges"] {
+        assert_eq!(
+            table_count(&store, table),
+            0,
+            "{table} belongs to the projection"
+        );
+    }
+    drop(store);
+    let before = fs::read(repo.join("memory.db")).expect("store before rebuild");
 
-    let version: i64 = conn
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .expect("user_version");
-    assert!(version >= 4);
+    repo.run(&["graph", "rebuild"]);
 
-    for table in [
-        "graph_nodes",
-        "graph_edges",
-        "graph_semantic_edges",
-        "graph_semantic_edge_revisions",
-    ] {
-        let count: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
-                [table],
-                |row| row.get(0),
-            )
-            .expect("table exists query");
-        assert_eq!(count, 1, "missing table {table}");
+    assert_eq!(
+        fs::read(repo.join("memory.db")).expect("store after rebuild"),
+        before,
+        "rebuilding the projection must not write the durable store"
+    );
+    let projection = Connection::open(repo.join("index/graph.db")).expect("open projection");
+    for table in ["graph_nodes", "graph_edges"] {
+        assert_eq!(
+            table_count(&projection, table),
+            1,
+            "missing projection table {table}"
+        );
     }
 }
 
@@ -325,7 +345,7 @@ fn graph_path_uses_stable_identity_for_equal_score_ties() {
     .expect("write equal-score graph payload");
     repo.run(&["graph", "ingest", payload.to_str().expect("payload")]);
 
-    let conn = Connection::open(repo.join("memory.db")).expect("open graph db");
+    let conn = Connection::open(repo.join("index/graph.db")).expect("open graph db");
     for (source, target, edge_id) in [
         ("tie_a", "tie_b", "z-tie-a-b"),
         ("tie_b", "tie_d", "z-tie-b-d"),
@@ -391,14 +411,14 @@ fn graph_reads_recover_missing_materialized_tables() {
     .expect("write recovery edge");
     repo.run(&["graph", "ingest", payload.to_str().expect("payload")]);
 
-    let conn = Connection::open(repo.join("memory.db")).expect("open graph db");
+    let conn = Connection::open(repo.join("index/graph.db")).expect("open graph db");
     conn.execute_batch("DROP TABLE graph_edges; DROP TABLE graph_nodes;")
         .expect("drop materialized graph");
     drop(conn);
 
     let recovered = json(&repo.run(&["graph", "path", "recover_a", "recover_b"]));
     assert_eq!(recovered["status"], "ok");
-    let conn = Connection::open(repo.join("memory.db")).expect("reopen graph db");
+    let conn = Connection::open(repo.join("index/graph.db")).expect("reopen graph db");
     let edges: i64 = conn
         .query_row("SELECT COUNT(*) FROM graph_edges", [], |row| row.get(0))
         .expect("recovered graph edges");
@@ -667,11 +687,7 @@ fn semantic_logical_identity_enforces_trust_and_expiry() {
         [edge_id],
     )
     .expect("expire edge");
-    conn.execute(
-        "UPDATE metadata SET value = 'true' WHERE key = 'graph_dirty'",
-        [],
-    )
-    .expect("mark dirty");
+    // No dirty mark: the write itself moved the graph revision.
     drop(conn);
     let path = json(&repo.run(&["graph", "path", "trusted_policy", "release_workflow_note"]));
     assert_eq!(path["status"], "not_found");

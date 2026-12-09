@@ -3,7 +3,7 @@ use mem_core::memory_domain::{
 };
 
 use super::lint::lint_memory;
-use super::similarity::similar_candidates;
+use super::similarity::{similar_candidates, similarity_threshold};
 use super::*;
 
 pub(crate) fn cmd_save(app: &App, args: SaveArgs) -> Result<()> {
@@ -13,9 +13,9 @@ pub(crate) fn cmd_save(app: &App, args: SaveArgs) -> Result<()> {
         .and_then(Value::as_str)
         .is_some_and(|status| status == "similar_found");
     if is_similar {
-        print_write_json_pretty(app, result)?;
+        print_json_pretty(&result)?;
     } else {
-        print_write_json(app, result)?;
+        print_json(&result)?;
     }
     Ok(())
 }
@@ -56,16 +56,12 @@ fn save_normalized_memory(app: &App, request: SaveRequest) -> Result<Value> {
         if !existing_save_will_write(&request, &existing) {
             return persist_save(&conn, &request, Some(&existing))?.to_json();
         }
-        let outcome = with_transaction(&conn, |conn| {
-            let outcome = persist_save(conn, &request, Some(&existing))?;
-            if outcome.changed_id().is_some() {
-                mem_core::graph::set_graph_dirty(conn, true)?;
-            }
-            Ok(outcome)
+        let (outcome, index_update) = memory_index::durable_write(&conn, |conn| {
+            persist_save(conn, &request, Some(&existing))
         })?;
         if let Some(id) = outcome.changed_id() {
             finish_committed_index_write(
-                memory_index::upsert_or_mark_stale(app, &conn, id),
+                index_update.apply(&conn, &app.index_path),
                 "memory update",
                 json!({"memory_id": id, "version": outcome.version()}),
             )?;
@@ -74,28 +70,25 @@ fn save_normalized_memory(app: &App, request: SaveRequest) -> Result<Value> {
     }
 
     if !request.force {
-        memory_index::repair_stale(app)?;
         let candidates = similar_candidates(app, &conn, &request.content, &request.scope, 5)?;
         if !candidates.is_empty() {
             return Ok(json!({
                 "status": "similar_found",
                 "match_type": "bm25_lindera",
+                "threshold": similarity_threshold(),
                 "candidates": candidates,
                 "new_content": request.content
             }));
         }
     }
 
-    let outcome = with_transaction(&conn, |conn| {
-        let outcome = persist_save(conn, &request, None)?;
-        mem_core::graph::set_graph_dirty(conn, true)?;
-        Ok(outcome)
-    })?;
+    let (outcome, index_update) =
+        memory_index::durable_write(&conn, |conn| persist_save(conn, &request, None))?;
     let id = outcome
         .changed_id()
         .ok_or_else(|| anyhow!("new save did not return a changed memory id"))?;
     finish_committed_index_write(
-        memory_index::upsert_or_mark_stale(app, &conn, id),
+        index_update.apply(&conn, &app.index_path),
         "memory save",
         json!({"memory_id": id, "version": outcome.version()}),
     )?;

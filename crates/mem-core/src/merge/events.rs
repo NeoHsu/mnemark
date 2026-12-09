@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use rusqlite::OptionalExtension;
-
 use super::report::DurableEventMergeReport;
 use super::sanitize::sanitize_optional;
-use super::*;
+use anyhow::{Result, bail};
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::util::*;
 
 pub(super) fn merge_workflow_runs(
     conn: &Connection,
@@ -15,7 +16,7 @@ pub(super) fn merge_workflow_runs(
     allow_secret_redaction: bool,
     report: &mut DurableEventMergeReport,
 ) -> Result<()> {
-    if !mem_core::db::table_exists(incoming, "workflow_runs")? {
+    if !crate::db::table_exists(incoming, "workflow_runs")? {
         return Ok(());
     }
     let uid_expr = compatible_uid_expression(incoming, "workflow_runs")?;
@@ -72,7 +73,7 @@ pub(super) fn merge_changelog(
     allow_secret_redaction: bool,
     report: &mut DurableEventMergeReport,
 ) -> Result<()> {
-    if !mem_core::db::table_exists(incoming, "changelog")? {
+    if !crate::db::table_exists(incoming, "changelog")? {
         return Ok(());
     }
     let uid_expr = compatible_uid_expression(incoming, "changelog")?;
@@ -143,7 +144,7 @@ pub(super) fn merge_changelog(
 }
 
 pub(super) fn incoming_store_key(conn: &Connection) -> Result<String> {
-    if mem_core::db::table_exists(conn, "metadata")?
+    if crate::db::table_exists(conn, "metadata")?
         && let Some(id) = conn
             .query_row(
                 "SELECT value FROM metadata WHERE key = 'store_id'",
@@ -166,7 +167,7 @@ pub(super) fn incoming_store_key(conn: &Connection) -> Result<String> {
 }
 
 pub(super) fn compatible_uid_expression(conn: &Connection, table: &str) -> Result<&'static str> {
-    if mem_core::db::column_exists(conn, table, "uid")? {
+    if crate::db::column_exists(conn, table, "uid")? {
         Ok("uid")
     } else {
         Ok("NULL AS uid")

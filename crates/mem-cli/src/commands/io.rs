@@ -121,10 +121,10 @@ pub(crate) fn cmd_export(app: &App, args: ExportArgs) -> Result<()> {
         |row| row.get(0),
     )?;
     if estimated_bytes > 268_435_456 {
-        bail!(
+        return Err(mem_core::error::usage(
             "memory export exceeds the 268435456-byte in-memory limit; use `mem bundle export` \
-             for a complete large-store snapshot or `mem query` for bounded results"
-        );
+             for a complete large-store snapshot or `mem query` for bounded results",
+        ));
     }
     let mut memories = all_memories(&conn)?;
     if args.include_superseded {
@@ -197,7 +197,9 @@ pub(crate) fn cmd_import(app: &App, args: ImportArgs) -> Result<()> {
         .with_context(|| format!("inspect {}", args.file.display()))?
         .len();
     if import_bytes > 268_435_456 {
-        bail!("import file exceeds 268435456 bytes");
+        return Err(mem_core::error::usage(
+            "import file exceeds 268435456 bytes",
+        ));
     }
     let summary_only = args.summary_only;
     let mut total = 0_usize;
@@ -211,17 +213,15 @@ pub(crate) fn cmd_import(app: &App, args: ImportArgs) -> Result<()> {
         file.seek(SeekFrom::Start(0))
             .with_context(|| format!("rewind {} after validation", args.file.display()))?;
 
-        let rebuild_index =
-            memory_index::is_stale(app) || memory_index::validate_physical_index(app).is_err();
         let conn = app.conn()?;
+        let mut index_update: Option<memory_index::IndexUpdate> = None;
         let mut saved_ids = BTreeSet::new();
         let origin_ref = args.file.display().to_string();
         let mut first_index = 0;
         process_json_array_chunks(BufReader::new(file), IMPORT_TRANSACTION_CHUNK, |chunk| {
             let chunk_len = chunk.len();
-            let chunk_results = with_transaction(&conn, |conn| {
+            let (chunk_results, chunk_update) = memory_index::durable_write(&conn, |conn| {
                 let mut chunk_results: Vec<IndexedImportResult> = Vec::with_capacity(chunk_len);
-                let mut changed = false;
                 for (offset, value) in chunk.into_iter().enumerate() {
                     conn.execute_batch("SAVEPOINT import_item")?;
                     let import_result = save_request_from_import_value(
@@ -236,7 +236,6 @@ pub(crate) fn cmd_import(app: &App, args: ImportArgs) -> Result<()> {
                     match import_result {
                         Ok((result, maybe_id)) => {
                             conn.execute_batch("RELEASE import_item")?;
-                            changed |= maybe_id.is_some();
                             chunk_results.push((first_index + offset, Ok((result, maybe_id))));
                         }
                         Err(error) => {
@@ -245,12 +244,12 @@ pub(crate) fn cmd_import(app: &App, args: ImportArgs) -> Result<()> {
                         }
                     }
                 }
-                if changed {
-                    mem_core::graph::set_graph_dirty(conn, true)?;
-                    mem_core::db::set_index_dirty(conn, true)?;
-                }
                 Ok(chunk_results)
             })?;
+            index_update = Some(match index_update.take() {
+                Some(update) => update.then(chunk_update),
+                None => chunk_update,
+            });
 
             for (index, import_result) in chunk_results {
                 total += 1;
@@ -284,12 +283,13 @@ pub(crate) fn cmd_import(app: &App, args: ImportArgs) -> Result<()> {
             first_index += chunk_len;
             Ok(())
         })?;
-        let saved_ids = saved_ids.into_iter().collect::<Vec<_>>();
-        finish_committed_index_write(
-            memory_index::complete_bulk_write(app, &conn, &saved_ids, rebuild_index),
-            "JSON import",
-            json!({"changed_count": saved_ids.len()}),
-        )?;
+        if let Some(index_update) = index_update {
+            finish_committed_index_write(
+                index_update.apply(&conn, &app.index_path),
+                "JSON import",
+                json!({"changed_count": saved_ids.len()}),
+            )?;
+        }
     } else {
         let text = fs::read_to_string(&args.file)
             .with_context(|| format!("read {}", args.file.display()))?;
@@ -340,6 +340,6 @@ pub(crate) fn cmd_import(app: &App, args: ImportArgs) -> Result<()> {
     if !summary_only {
         response["results"] = json!(results);
     }
-    print_write_json_pretty(app, response)?;
+    print_json_pretty(&response)?;
     Ok(())
 }

@@ -8,7 +8,9 @@ use rusqlite::{Connection, params};
 
 use crate::support::{TestRepo, TestRuntimeStore, mem_bin, temp_path};
 
-const INDEX_VERSION_MARKER: &str = "index/.mnemark-index-version";
+const INDEX_VERSION_MARKER: &str = "index/search/.mnemark-index-version";
+// Mirrors `INDEX_SCHEMA_VERSION` in `mem-core`; a tokenizer change bumps both.
+const CURRENT_INDEX_VERSION_MARKER: &str = "6\n";
 
 fn canonical_display(path: impl AsRef<std::path::Path>) -> String {
     fs::canonicalize(path)
@@ -21,19 +23,28 @@ fn shown_root(shown: &serde_json::Value) -> String {
     canonical_display(shown["root"].as_str().expect("root string"))
 }
 
+/// Make the index stale the way a crash or another writer would: the store
+/// moves to a revision the index never saw.
 fn mark_index_dirty(repo: &TestRepo) {
     let conn = Connection::open(repo.join("memory.db")).expect("open memory db");
     conn.execute(
-        "INSERT INTO metadata (key, value, updated_at)
-         VALUES ('index_dirty', 'true', datetime('now'))
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        "UPDATE metadata SET value = 'revision-the-index-never-saw' WHERE key = 'memories_revision'",
         params![],
     )
-    .expect("set index_dirty");
+    .expect("move the memories revision");
 }
 
 fn corrupt_memories_for_reindex(repo: &TestRepo) {
     let conn = Connection::open(repo.join("memory.db")).expect("open memory db");
+    // Dropping the table drops its revision triggers; keep them, so the
+    // store still passes its schema checks and the failure is the rebuild.
+    let triggers = conn
+        .prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'memories'")
+        .expect("trigger query")
+        .query_map([], |row| row.get::<_, String>(0))
+        .expect("triggers")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("trigger sql");
     conn.execute_batch(
         "DROP TABLE memories;
         CREATE TABLE memories (
@@ -58,10 +69,12 @@ fn corrupt_memories_for_reindex(repo: &TestRepo) {
         );
         INSERT INTO memories
         (id, type, name, content, tags, scope, source, confidence, protected, created_at, updated_at, version, access_count)
-        VALUES ('bad_reindex', 'reference', 'bad_reindex', 'bad reindex content', '[]', 'global', 'manual', 'high', 'not-bool', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'not-an-int', '0');
-        PRAGMA user_version = 5;",
+        VALUES ('bad_reindex', 'reference', 'bad_reindex', 'bad reindex content', '[]', 'global', 'manual', 'high', 'not-bool', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'not-an-int', '0');",
     )
     .expect("corrupt memories table");
+    for sql in triggers {
+        conn.execute_batch(&sql).expect("restore revision trigger");
+    }
 }
 
 #[test]
@@ -362,7 +375,7 @@ fn init_uses_embedded_schema_when_runtime_root_has_no_schema_file() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .expect("schema version");
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
 }
 
 #[test]
@@ -392,7 +405,7 @@ fn missing_index_version_marker_triggers_rebuild() {
     assert!(query.contains("raw_missing_marker"));
     assert_eq!(
         fs::read_to_string(repo.join(INDEX_VERSION_MARKER)).expect("read marker"),
-        "5\n"
+        CURRENT_INDEX_VERSION_MARKER
     );
 }
 
@@ -412,7 +425,7 @@ fn old_index_version_marker_triggers_rebuild() {
     assert!(query.contains("raw_old_marker"));
     assert_eq!(
         fs::read_to_string(repo.join(INDEX_VERSION_MARKER)).expect("read marker"),
-        "5\n"
+        CURRENT_INDEX_VERSION_MARKER
     );
 }
 
@@ -432,7 +445,7 @@ fn invalid_index_version_marker_triggers_rebuild() {
     assert!(query.contains("raw_invalid_marker"));
     assert_eq!(
         fs::read_to_string(repo.join(INDEX_VERSION_MARKER)).expect("read marker"),
-        "5\n"
+        CURRENT_INDEX_VERSION_MARKER
     );
 }
 
@@ -450,16 +463,29 @@ fn matching_index_version_marker_does_not_rebuild() {
         "matching marker visible content",
         "--force",
     ]);
+    let meta = repo.join("index/search/meta.json");
+    let before = fs::read(&meta).expect("index meta before query");
+
+    let query = repo.run(&["query", "matching marker"]);
+
+    assert!(query.contains("visible_matching_marker"));
+    assert_eq!(
+        fs::read(&meta).expect("index meta after query"),
+        before,
+        "a current index with a matching marker must not be rebuilt"
+    );
+
+    // A row written behind the index's back moves the memories revision, so
+    // the index no longer answers as if it were complete.
     repo.insert_raw_memory(
         "raw_matching_marker",
         "raw_matching_marker",
         "matching marker hidden content",
     );
-
-    let query = repo.run(&["query", "matching marker"]);
-
-    assert!(query.contains("visible_matching_marker"));
-    assert!(!query.contains("raw_matching_marker"));
+    let stale = repo.run_fail(&["query", "matching marker"]);
+    assert!(stale.contains("search index is stale"), "stderr: {stale}");
+    let repaired = repo.run(&["query", "matching marker", "--repair-index"]);
+    assert!(repaired.contains("raw_matching_marker"));
 }
 
 #[test]
@@ -547,7 +573,7 @@ fn init_sets_schema_version_and_constraints() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .expect("schema version");
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
     let metadata_count: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'metadata'",
@@ -610,7 +636,7 @@ fn init_migrates_v1_database_and_allows_workflow_type() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .expect("schema version");
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
     let legacy_count: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM memories WHERE name = 'legacy_ref'",

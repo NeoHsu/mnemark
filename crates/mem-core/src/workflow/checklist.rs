@@ -2,10 +2,10 @@ use anyhow::Result;
 use serde_yaml::Value as YamlValue;
 
 use super::validate_record;
-use crate::{db::Memory, error};
+use crate::db::Memory;
 
 fn string_sequence(content: &str, field: &str) -> Vec<String> {
-    let Ok(value) = serde_yaml::from_str::<YamlValue>(content) else {
+    let Ok(value) = super::parse_workflow_yaml(content) else {
         return Vec::new();
     };
     value
@@ -60,8 +60,7 @@ fn shell_single_quote(input: &str) -> String {
 pub fn render_checklist(memory: &Memory) -> Result<String> {
     validate_record(memory)?;
     let content = memory.content.as_deref().unwrap_or_default();
-    let value: YamlValue = serde_yaml::from_str(content)
-        .map_err(|source| error::usage(format!("parse workflow YAML/JSON: {source}")))?;
+    let value = super::parse_workflow_yaml(content)?;
     let goal = value
         .get("goal")
         .and_then(YamlValue::as_str)

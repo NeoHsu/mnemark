@@ -1,7 +1,8 @@
 use std::env;
-use std::fs::{self, OpenOptions};
-use std::path::PathBuf;
-use std::time::Duration;
+use std::fs::{self, File, OpenOptions};
+use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use fs2::FileExt;
@@ -10,11 +11,10 @@ use uuid::Uuid;
 
 use crate::config::{Config, expand_home};
 use crate::db::{
-    ensure_store_id, migrate_schema, open_read_only_database, schema_compatibility_required,
-    supported_schema_version, validate_store_schema_objects,
+    ensure_store_id, install_revision_tracking, migrate_schema, open_read_only_database,
+    schema_compatibility_required, supported_schema_version, validate_store_schema_objects,
 };
 use crate::error;
-use crate::search_index;
 
 const MEMORY_SCHEMA: &str = include_str!("../../../schema/memory-schema.sql");
 
@@ -37,6 +37,18 @@ impl StoreSource {
     }
 }
 
+/// How long a command waits for a lock another process holds before it gives
+/// up with a `busy` error.
+pub const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockMode {
+    /// Held together with other shared holders; excludes exclusive ones.
+    Shared,
+    /// Held alone.
+    Exclusive,
+}
+
 #[derive(Debug)]
 pub struct App {
     pub root: PathBuf,
@@ -44,6 +56,8 @@ pub struct App {
     pub index_path: PathBuf,
     pub config: Config,
     pub store_source: StoreSource,
+    /// Longest wait for a lock another process holds.
+    pub lock_timeout: Duration,
 }
 
 impl App {
@@ -69,10 +83,11 @@ impl App {
         let config = Config::merged_for_root(&root, &user_config)?;
         Ok(Self {
             db_path: root.join("memory.db"),
-            index_path: root.join("index"),
+            index_path: derived_state_dir(&root).join("search"),
             root,
             config,
             store_source,
+            lock_timeout: DEFAULT_LOCK_TIMEOUT,
         })
     }
 
@@ -89,24 +104,7 @@ impl App {
                 .context("apply database schema")?;
             conn.pragma_update(None, "user_version", supported_schema_version())?;
             ensure_store_id(&conn)?;
-            conn.execute(
-                "INSERT INTO metadata (key, value, updated_at)
-                 VALUES (?1, ?2, CURRENT_TIMESTAMP)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-                rusqlite::params![
-                    crate::graph::GRAPH_SCHEMA_VERSION_KEY,
-                    crate::graph::GRAPH_SCHEMA_VERSION.to_string()
-                ],
-            )?;
-            crate::graph::set_graph_dirty(&conn, true)?;
-        }
-        if existing_store {
-            if search_index::validate_existing(&self.index_path).is_err() {
-                crate::index::reindex(self).context("rebuild index for existing store")?;
-            }
-        } else {
-            fs::create_dir_all(&self.index_path).context("create index directory")?;
-            search_index::ensure(&self.index_path)?;
+            install_revision_tracking(&conn)?;
         }
         harden_store_permissions(&self.root, &self.db_path)?;
         Ok(())
@@ -263,6 +261,12 @@ impl App {
                 backup.display()
             )
         })?;
+        // Dropped tables leave free pages behind; give the space back so the
+        // file that git and bundles carry shrinks with them.
+        conn.execute_batch("VACUUM;")
+            .context("compact the migrated database")?;
+        drop(conn);
+        remove_legacy_index_layout(&self.root)?;
         harden_store_permissions(&self.root, &self.db_path)?;
         Ok(Some(backup))
     }
@@ -297,19 +301,40 @@ impl App {
     }
 }
 
-pub fn with_shared_lock<F>(app: &App, f: F) -> Result<()>
-where
-    F: FnOnce() -> Result<()>,
-{
+/// Runs `f` while holding the store lock in `mode`.
+///
+/// Every command that writes the store holds the lock exclusively, so two
+/// writers never interleave. A lock that another process still holds after
+/// `app.lock_timeout` fails with a `busy` error instead of waiting forever;
+/// `f` has not run then.
+pub fn with_store_lock<T>(app: &App, mode: LockMode, f: impl FnOnce() -> Result<T>) -> Result<T> {
     fs::create_dir_all(&app.root)?;
     harden_directory_permissions(&app.root)?;
     let lock_path = app.root.join(".mem.lock");
-    if let Ok(metadata) = fs::symlink_metadata(&lock_path)
+    with_file_lock(&lock_path, mode, app.lock_timeout, "the store", || {
+        if mode == LockMode::Exclusive && app.db_path.exists() {
+            harden_file_permissions(&app.db_path)?;
+        }
+        f()
+    })
+}
+
+/// Runs `f` while holding an advisory lock on the file at `path`, created
+/// when missing. `subject` names what the lock protects in the `busy` error
+/// that is returned when the lock is still held elsewhere after `timeout`.
+pub fn with_file_lock<T>(
+    path: &Path,
+    mode: LockMode,
+    timeout: Duration,
+    subject: &str,
+    f: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    if let Ok(metadata) = fs::symlink_metadata(path)
         && (metadata.file_type().is_symlink() || !metadata.is_file())
     {
         return Err(error::safety_violation(format!(
             "refusing unsafe lock path: {}",
-            lock_path.display()
+            path.display()
         )));
     }
     let lock = OpenOptions::new()
@@ -317,43 +342,60 @@ where
         .truncate(false)
         .read(true)
         .write(true)
-        .open(&lock_path)?;
-    harden_file_permissions(&lock_path)?;
-    FileExt::lock_shared(&lock)?;
+        .open(path)
+        .with_context(|| format!("open lock file {}", path.display()))?;
+    harden_file_permissions(path)?;
+    let gave_up_after =
+        acquire(&lock, mode, timeout).with_context(|| format!("lock {}", path.display()))?;
+    if let Some(waited) = gave_up_after {
+        return Err(error::busy(
+            format!(
+                "another mem process holds the lock on {subject} ({}); gave up after {:.1}s. \
+                 Retry the command, or wait longer with --lock-timeout",
+                path.display(),
+                waited.as_secs_f64()
+            ),
+            serde_json::json!({
+                "lock": path.display().to_string(),
+                "waited_ms": u64::try_from(waited.as_millis()).unwrap_or(u64::MAX)
+            }),
+        ));
+    }
+    // Closing the file releases the lock, also when `f` panics.
     let result = f();
-    FileExt::unlock(&lock)?;
+    drop(lock);
     result
 }
 
-pub fn with_lock<F>(app: &App, f: F) -> Result<()>
-where
-    F: FnOnce() -> Result<()>,
-{
-    fs::create_dir_all(&app.root)?;
-    harden_directory_permissions(&app.root)?;
-    let lock_path = app.root.join(".mem.lock");
-    if let Ok(metadata) = fs::symlink_metadata(&lock_path)
-        && (metadata.file_type().is_symlink() || !metadata.is_file())
-    {
-        return Err(error::safety_violation(format!(
-            "refusing unsafe lock path: {}",
-            lock_path.display()
-        )));
+/// Takes the lock, trying again until `timeout` has passed. Returns how long
+/// it waited when the lock was still held elsewhere at that point, and `None`
+/// once the lock is taken.
+fn acquire(lock: &File, mode: LockMode, timeout: Duration) -> std::io::Result<Option<Duration>> {
+    let started = Instant::now();
+    let mut pause = Duration::from_millis(5);
+    loop {
+        let attempt = match mode {
+            LockMode::Shared => FileExt::try_lock_shared(lock),
+            LockMode::Exclusive => FileExt::try_lock_exclusive(lock),
+        };
+        match attempt {
+            Ok(()) => return Ok(None),
+            Err(error) if lock_is_held_elsewhere(&error) => {
+                let waited = started.elapsed();
+                if waited >= timeout {
+                    return Ok(Some(waited));
+                }
+                thread::sleep(pause.min(timeout - waited));
+                pause = (pause * 2).min(Duration::from_millis(100));
+            }
+            Err(error) => return Err(error),
+        }
     }
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(&lock_path)?;
-    harden_file_permissions(&lock_path)?;
-    lock.lock_exclusive()?;
-    if app.db_path.exists() {
-        harden_file_permissions(&app.db_path)?;
-    }
-    let result = f();
-    FileExt::unlock(&lock)?;
-    result
+}
+
+fn lock_is_held_elsewhere(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::WouldBlock
+        || error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
 }
 
 fn validate_database_path(path: &std::path::Path) -> Result<bool> {
@@ -365,6 +407,36 @@ fn validate_database_path(path: &std::path::Path) -> Result<bool> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error.into()),
     }
+}
+
+/// The directory of derived state: the search index and the graph
+/// projection. Everything in it is rebuilt from the store when missing, and
+/// neither `git` nor bundles carry it.
+pub fn derived_state_dir(root: &Path) -> PathBuf {
+    root.join("index")
+}
+
+/// Remove a search index in the layout before schema v6, which kept Tantivy
+/// files directly in `index/`. The index is rebuilt in `index/search/`.
+fn remove_legacy_index_layout(root: &Path) -> Result<()> {
+    let dir = derived_state_dir(root);
+    let Ok(metadata) = fs::symlink_metadata(&dir) else {
+        return Ok(());
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(error::safety_violation(format!(
+            "refusing unsafe derived state path: {}",
+            dir.display()
+        )));
+    }
+    let legacy = ["meta.json", ".managed.json", ".mnemark-index-version"]
+        .iter()
+        .any(|name| dir.join(name).exists());
+    if legacy {
+        fs::remove_dir_all(&dir)
+            .with_context(|| format!("remove the legacy search index {}", dir.display()))?;
+    }
+    Ok(())
 }
 
 fn harden_store_permissions(root: &std::path::Path, db: &std::path::Path) -> Result<()> {

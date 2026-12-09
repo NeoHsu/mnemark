@@ -10,12 +10,12 @@ the exact `v0.11.2` commit after its artifact workflow succeeds.
 | Rust MSRV | 1.100.1 |
 | Source-build C toolchain | Platform-native Clang/GCC/MSVC; Zig is not required |
 | Release targets | macOS arm64/x86_64, Linux arm64/x86_64, Windows x86_64 |
-| Store | SQLite schema v5; explicit backup-first migration |
+| Store | SQLite schema v6; explicit backup-first migration |
 | JSON errors | `contract_version: 1`; required fields stable within a minor release |
 | Bundle | Format v2 with per-file SHA-256 integrity manifest |
 | Workflow | `schema_version: 1` |
 | Graph export/ingest | `schema_version: 1` |
-| Agent skill | Exact release lockstep with the `mem` CLI |
+| Agent skill | Released in lockstep with the `mem` CLI; accepted from earlier patches of the same minor release |
 | Capacity | Up to 10,000 memories; 100,000 remains a development canary |
 
 ## Stability rules
@@ -67,6 +67,15 @@ mem --json-errors contract --skill-version 0.11.2
 mem --read-only prime
 ```
 
+The gate accepts the skill of this release and of every earlier patch of the
+same minor release, because a patch release keeps the contracts that those
+skills rely on: a `0.12.3` binary accepts skills, policy blocks, and session
+hooks that pin `0.12.0` through `0.12.3`, and reports that range as
+`skill_compatibility.accepted_skill_versions`. Upgrading `mem` to a later patch
+therefore does not require rerunning `mem setup`, and `mem doctor` reports such
+wiring as `ok`; setup still refreshes the installed skill text. A skill from a
+later patch or another minor release, or any pre-release, must match exactly.
+
 A mismatch exits 2 with `code: version_mismatch` before configuration or store
 data is read, and its `recommended_action` addresses the older side. When the
 skill, policy, or hook pins an older release, `update_command` is
@@ -85,3 +94,14 @@ state before destination mutation.
 
 There is no automatic downgrade. Restore a verified pre-upgrade bundle or
 migration backup created by the older compatible release.
+
+Schema v6 moves derived state out of `memory.db`. `mem migrate` drops the graph
+projection tables and the `index_dirty` and `graph_dirty` flags, installs the
+revision triggers, compacts the database, and rebuilds the search index in
+`index/search/`. Until a store is migrated, this release rejects it. `mem merge`
+accepts a schema v5 database as its source. A bundle exported from a schema v5
+store is rejected: import it into a temporary store with the release that
+exported it, run `mem migrate` there with this release, and export a new
+bundle. Stores that sync with each other through Git must all run a release
+with schema v6, because an older release rejects the migrated `memory.db` that
+a pull brings.

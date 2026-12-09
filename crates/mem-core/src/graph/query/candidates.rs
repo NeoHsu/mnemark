@@ -15,8 +15,15 @@ pub fn candidates(
     unlinked: bool,
     limit: usize,
 ) -> Result<GraphCandidates> {
-    let mut memories =
-        crate::db::list_memories_filtered(conn, false, memory_type, None, scope_filter, false)?;
+    // The filters below run after the read, so no limit is pushed down.
+    let mut memories = crate::db::list_memories_filtered(
+        conn,
+        &crate::db::MemoryListFilter {
+            memory_type,
+            scopes: scope_filter,
+            ..crate::db::MemoryListFilter::default()
+        },
+    )?;
     if let Some(changed_since) = changed_since {
         memories.retain(|memory| memory.updated_at.as_str() >= changed_since);
     }

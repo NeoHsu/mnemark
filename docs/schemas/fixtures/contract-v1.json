@@ -12,6 +12,7 @@
     "required_fields": ["status", "contract_version", "code", "message", "exit_code", "retryable"],
     "optional_fields": ["details"],
     "known_codes": [
+      "busy",
       "cli_parse_error",
       "command_failed",
       "compatibility",
@@ -25,7 +26,7 @@
     ]
   },
   "schemas": {
-    "store": 5,
+    "store": 6,
     "bundle": 2,
     "workflow": 1,
     "graph": 1,

@@ -4,18 +4,9 @@ use std::time::Duration;
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 
-use super::*;
-use ambiguities::merge_ambiguities;
-use events::{incoming_store_key, merge_changelog, merge_workflow_runs};
-use memory::merge_memories;
-use semantic::merge_semantic_revisions;
+use mem_core::merge::{MergeOptions, merge_store, open_merge_source};
 
-mod ambiguities;
-mod events;
-mod memory;
-mod report;
-mod sanitize;
-mod semantic;
+use super::*;
 
 pub(crate) fn cmd_merge(app: &App, args: MergeArgs) -> Result<()> {
     let (source_db, temporary_root) = if args.redact_secrets {
@@ -28,7 +19,7 @@ pub(crate) fn cmd_merge(app: &App, args: MergeArgs) -> Result<()> {
     if let Some(root) = temporary_root {
         fs::remove_dir_all(root).ok();
     }
-    print_write_json_pretty(app, result?)?;
+    print_json_pretty(&result?)?;
     Ok(())
 }
 
@@ -39,97 +30,27 @@ pub(crate) fn merge_database(
     allow_secret_redaction: bool,
 ) -> Result<Value> {
     app.require_schema()?;
-    if !db.exists() {
-        bail!("merge database not found: {}", db.display());
-    }
-    let merge_bytes = fs::metadata(db)?.len();
-    if merge_bytes > 4_294_967_296 {
-        bail!("merge database exceeds 4294967296 bytes");
-    }
-
+    let source = open_merge_source(db, allow_secret_redaction)?;
+    let incoming_store = source.store_key.clone();
     let conn = app.conn()?;
-    let theirs = mem_core::db::open_read_only_database(db)
-        .with_context(|| format!("open merge database {} read-only", db.display()))?;
-    let incoming_schema: i64 = theirs.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    let supported_schema = supported_schema_version();
-    if !(1..=supported_schema).contains(&incoming_schema) {
-        bail!(
-            "merge database schema v{incoming_schema} is unsupported; expected v1 through v{supported_schema}"
-        );
-    }
-    let quick_check: String = theirs.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
-    if quick_check != "ok" {
-        bail!("merge database failed SQLite quick_check: {quick_check}");
-    }
-    if !allow_secret_redaction {
-        mem_core::db::validate_store_secrets(&theirs)?;
-    }
-    let incoming_store = incoming_store_key(&theirs)?;
-    let incoming = all_memories_compatible(&theirs)?;
 
-    let (memory_merge, semantic_merge, durable_events) = with_transaction(&conn, |conn| {
-        let memory_merge = merge_memories(
-            conn,
-            db,
-            &incoming_store,
-            incoming,
-            prefer_trusted,
-            allow_secret_redaction,
-        )?;
-        let (ambiguity_id_map, mut durable_events) = merge_ambiguities(
-            conn,
-            &theirs,
-            &incoming_store,
-            &memory_merge.memory_id_map,
-            allow_secret_redaction,
-        )?;
-        let semantic_merge = mem_core::graph::merge_semantic_edges(
-            conn,
-            &theirs,
-            &memory_merge.memory_id_map,
-            &ambiguity_id_map,
-            &memory_merge.review_memory_ids,
-            prefer_trusted,
-            allow_secret_redaction,
-        )?;
-        merge_workflow_runs(
-            conn,
-            &theirs,
-            &incoming_store,
-            &memory_merge.memory_id_map,
-            allow_secret_redaction,
-            &mut durable_events,
-        )?;
-        merge_changelog(
-            conn,
-            &theirs,
-            &incoming_store,
-            &memory_merge.memory_id_map,
-            allow_secret_redaction,
-            &mut durable_events,
-        )?;
-        merge_semantic_revisions(
-            conn,
-            &theirs,
-            &incoming_store,
-            &semantic_merge.edge_id_map,
-            &memory_merge.memory_id_map,
-            allow_secret_redaction,
-            &mut durable_events,
-        )?;
-
-        if !memory_merge.changed_index_ids.is_empty()
-            || memory_merge.conflicts > 0
-            || memory_merge.workflow_review_required > 0
-            || semantic_merge.changed()
-        {
-            mem_core::graph::set_graph_dirty(conn, true)?;
-        }
-        Ok((memory_merge, semantic_merge, durable_events))
-    })?;
+    // Semantic endpoints resolve against the projection, so attach it, fresh,
+    // before the transaction; ATTACH cannot run inside one. The projection is
+    // derived state: when it cannot be built the durable merge still runs,
+    // and an edge whose endpoint it would have resolved waits as pending.
+    let projection_error = mem_core::graph::ensure_fresh(&conn, &app.root)
+        .err()
+        .map(|error| format!("{error:#}"));
+    let options = MergeOptions {
+        prefer_trusted,
+        allow_secret_redaction,
+    };
+    let (merged, index_update) =
+        memory_index::durable_write(&conn, |conn| merge_store(conn, source, options))?;
+    let memory_merge = merged.memories;
 
     finish_committed_index_write(
-        memory_index::upsert_batch_or_mark_stale(app, &conn, &memory_merge.changed_index_ids),
+        index_update.apply(&conn, &app.index_path),
         "database merge",
         json!({
             "source_store": incoming_store,
@@ -137,7 +58,7 @@ pub(crate) fn merge_database(
         }),
     )?;
 
-    Ok(json!({
+    let mut report = json!({
         "status": "merged",
         "source_store": incoming_store,
         "imported": memory_merge.imported,
@@ -148,14 +69,21 @@ pub(crate) fn merge_database(
         "unattested_manual_downgraded": memory_merge.unattested_manual_downgraded,
         "workflow_review_required": memory_merge.workflow_review_required,
         "regenerated_ids": memory_merge.regenerated_ids,
-        "semantic_edges": semantic_merge,
-        "durable_events": durable_events
-    }))
+        "semantic_edges": merged.semantic_edges,
+        "durable_events": merged.durable_events
+    });
+    if let Some(error) = projection_error {
+        report["graph_projection_unavailable"] = json!(error);
+    }
+    Ok(report)
 }
 
 fn redacted_merge_snapshot(source_path: &Path) -> Result<(PathBuf, PathBuf)> {
     if !source_path.is_file() {
-        bail!("merge database not found: {}", source_path.display());
+        return Err(mem_core::error::not_found(format!(
+            "merge database not found: {}",
+            source_path.display()
+        )));
     }
     let root = std::env::temp_dir().join(format!(
         "mnemark-merge-redacted-{}",

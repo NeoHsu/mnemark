@@ -52,7 +52,8 @@ pub(super) fn restore_store_after_failed_replace(app: &App, backup_root: &Path) 
     if app.db_path.exists() {
         app.require_schema()?;
         app.harden_permissions()?;
-        memory_index::reindex_or_mark_stale(app, "restore index after failed bundle replace")?;
+        memory_index::refresh(&app.conn()?, &app.index_path)
+            .context("restore the search index after a failed bundle replace")?;
     }
     Ok(())
 }

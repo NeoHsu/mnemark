@@ -149,6 +149,138 @@ mod tests {
         }
     }
 
+    /// xorshift64*: a fixed seed builds the same archives on every run, so a
+    /// failing case number replays.
+    struct Cases(u64);
+
+    impl Cases {
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            self.0 = x;
+            x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+
+        fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+            &items[(self.next() % items.len() as u64) as usize]
+        }
+    }
+
+    const NAMES: &[&str] = &[
+        "bundle.json",
+        "memory.db",
+        "config.toml",
+        "manifest.toml",
+        "artifacts",
+        "artifacts/scripts",
+        "artifacts/scripts/check.sh",
+    ];
+    const PIECES: &[&str] = &[
+        "../",
+        "/",
+        "..",
+        "./",
+        "//",
+        "\\",
+        "artifacts/",
+        "index/",
+        "memory.db",
+        "",
+    ];
+    /// A climb of one level reaches the case directory, which the test owns
+    /// and lists. Nothing climbs further or starts at `/`, so even a broken
+    /// check cannot write outside the test's own directory.
+    const CLIMBS: &[&str] = &["", "", "", "./", "../", "../"];
+    const TYPES: &[tar::EntryType] = &[
+        tar::EntryType::Regular,
+        tar::EntryType::Regular,
+        tar::EntryType::Regular,
+        tar::EntryType::Directory,
+        tar::EntryType::Symlink,
+        tar::EntryType::Link,
+        tar::EntryType::Fifo,
+        tar::EntryType::Char,
+    ];
+
+    /// One to four entries of any type, links pointing out of the bundle. Half
+    /// keep a valid name; the rest get a piece spliced in after the first byte
+    /// and a climb in front. The name is written into the header directly,
+    /// past the builder's own path checks.
+    fn hostile_archive(cases: &mut Cases) -> Vec<u8> {
+        let mut builder = tar::Builder::new(Vec::new());
+        for _ in 0..=cases.next() % 4 {
+            let mut name = (*cases.pick(NAMES)).to_string();
+            if cases.next().is_multiple_of(2) {
+                let at = 1 + (cases.next() % name.len() as u64) as usize;
+                name.insert_str(at, cases.pick(PIECES));
+                name = format!("{}{name}", cases.pick(CLIMBS));
+                name.truncate(99);
+            }
+            let entry_type = *cases.pick(TYPES);
+            let contents: &[u8] = if entry_type == tar::EntryType::Regular {
+                b"payload"
+            } else {
+                b""
+            };
+            let mut header = tar::Header::new_gnu();
+            header.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+            header.set_entry_type(entry_type);
+            header.set_size(contents.len() as u64);
+            header.set_mode(0o644);
+            if matches!(entry_type, tar::EntryType::Symlink | tar::EntryType::Link) {
+                header.set_link_name("../../escape").expect("link name");
+            }
+            header.set_cksum();
+            builder.append(&header, contents).expect("append entry");
+        }
+        builder.into_inner().expect("finish archive")
+    }
+
+    /// Every path under `root`, which must hold only files and directories.
+    fn assert_only_files_and_directories(root: &Path, case: usize) {
+        let Ok(entries) = fs::read_dir(root) else {
+            return;
+        };
+        for entry in entries {
+            let path = entry.expect("entry").path();
+            let kind = fs::symlink_metadata(&path).expect("metadata").file_type();
+            assert!(kind.is_file() || kind.is_dir(), "case {case}: {path:?}");
+            if kind.is_dir() {
+                assert_only_files_and_directories(&path, case);
+            }
+        }
+    }
+
+    #[test]
+    fn hostile_archives_unpack_only_files_inside_the_target() {
+        use std::io::Write;
+
+        let mut cases = Cases(0x9E37_79B9_7F4A_7C15);
+        for case in 0..400 {
+            let directory = tempfile::tempdir().expect("case directory");
+            let bundle = directory.path().join("bundle.tgz");
+            let mut encoder =
+                flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            encoder
+                .write_all(&hostile_archive(&mut cases))
+                .expect("compress archive");
+            fs::write(&bundle, encoder.finish().expect("finish gzip")).expect("write bundle");
+            let target = directory.path().join("unpacked");
+
+            let _ = unpack_bundle(&bundle, &target);
+
+            let mut names = fs::read_dir(directory.path())
+                .expect("list case directory")
+                .map(|entry| entry.expect("entry").file_name())
+                .collect::<Vec<_>>();
+            names.sort();
+            assert_eq!(names, ["bundle.tgz", "unpacked"], "case {case}");
+            assert_only_files_and_directories(&target, case);
+        }
+    }
+
     #[test]
     fn bundle_path_allowlist_accepts_only_durable_layout() {
         for (path, is_dir) in [

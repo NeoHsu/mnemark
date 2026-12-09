@@ -249,8 +249,20 @@ pub struct GraphSemanticMergeReport {
     pub unattested_manual_downgraded: usize,
     pub unresolved_endpoints: usize,
     pub pending: usize,
+    /// Edges left out because a field breaks a rule that ingest also
+    /// applies, such as a relation outside the allowlist.
+    pub rejected_invalid: usize,
+    /// The first of those edges and why each was left out.
+    pub rejected_invalid_edges: Vec<GraphMergeRejection>,
     #[serde(skip)]
     pub edge_id_map: HashMap<String, String>,
+}
+
+/// An incoming semantic edge that merge left out.
+#[derive(Debug, Clone, Serialize)]
+pub struct GraphMergeRejection {
+    pub id: String,
+    pub reason: String,
 }
 
 impl GraphSemanticMergeReport {

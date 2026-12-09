@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use super::*;
 use crate::error;
+use crate::util::{confidence_rank_sql, source_priority_sql};
 
 pub const ACTIVE_MEMORY_SQL: &str =
     "valid_until IS NULL AND (expires_at IS NULL OR datetime(expires_at) >= datetime('now'))";
@@ -61,10 +62,6 @@ pub fn memories_by_ids(conn: &Connection, ids: &[String]) -> Result<HashMap<Stri
         .into_iter()
         .map(|memory| (memory.id.clone(), memory))
         .collect())
-}
-
-pub fn resolve_memory_ref(conn: &Connection, reference: &str) -> Result<String> {
-    resolve_memory_ref_in_scopes(conn, reference, None)
 }
 
 pub fn resolve_memory_ref_in_scopes(
@@ -188,6 +185,8 @@ pub fn ranked_prime_memories(
         .map(|index| format!("?{index}"))
         .collect::<Vec<_>>()
         .join(", ");
+    let source_priority = source_priority_sql("source");
+    let confidence_rank = confidence_rank_sql("confidence");
     let sql = format!(
         "SELECT * FROM memories
          WHERE {ACTIVE_MEMORY_SQL}
@@ -195,19 +194,8 @@ pub fn ranked_prime_memories(
            AND scope IN ({placeholders})
          ORDER BY
            CASE WHEN scope = 'global' THEN 0 ELSE 1 END DESC,
-           CASE source
-             WHEN 'manual' THEN 4
-             WHEN 'agent' THEN 3
-             WHEN 'daily_retro' THEN 2
-             WHEN 'weekly_retro' THEN 1
-             ELSE 2
-           END DESC,
-           CASE confidence
-             WHEN 'high' THEN 3
-             WHEN 'medium' THEN 2
-             ELSE 1
-           END DESC,
-           access_count DESC,
+           {source_priority} DESC,
+           {confidence_rank} DESC,
            updated_at DESC,
            name ASC,
            id ASC
@@ -224,14 +212,44 @@ pub fn ranked_prime_memories(
 
 /// Query memories with optional filters pushed into the SQL WHERE clause to
 /// avoid a full table scan followed by in-process filtering.
+/// The order of a filtered memory list.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MemoryListOrder {
+    /// Newest first.
+    #[default]
+    Newest,
+    /// Most recorded accesses first, then newest.
+    MostAccessed,
+}
+
+/// Which memories [`list_memories_filtered`] returns, in what order, and how
+/// many.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MemoryListFilter<'a> {
+    pub include_superseded: bool,
+    pub memory_type: Option<&'a str>,
+    pub tag: Option<&'a str>,
+    pub scopes: Option<&'a [&'a str]>,
+    /// Only memories past their expiry that are still active.
+    pub expired: bool,
+    pub order: MemoryListOrder,
+    /// The most rows to read; `None` reads every match.
+    pub limit: Option<usize>,
+}
+
 pub fn list_memories_filtered(
     conn: &Connection,
-    include_superseded: bool,
-    r#type: Option<&str>,
-    tag: Option<&str>,
-    scopes: Option<&[&str]>,
-    expired: bool,
+    filter: &MemoryListFilter<'_>,
 ) -> Result<Vec<Memory>> {
+    let MemoryListFilter {
+        include_superseded,
+        memory_type: r#type,
+        tag,
+        scopes,
+        expired,
+        order,
+        limit,
+    } = *filter;
     let mut conditions: Vec<String> = Vec::new();
     let mut params_vec: Vec<&str> = Vec::new();
 
@@ -277,12 +295,37 @@ pub fn list_memories_filtered(
         format!("WHERE {}", conditions.join(" AND "))
     };
 
-    let sql = format!(
-        "SELECT * FROM memories {} ORDER BY created_at DESC",
-        where_clause
-    );
+    let order_by = match order {
+        MemoryListOrder::Newest => "created_at DESC, id ASC",
+        MemoryListOrder::MostAccessed => "access_count DESC, created_at DESC, id ASC",
+    };
+    // The limit is a number, never input text, so it is formatted in. SQLite
+    // reads a literal past i64::MAX as a real and refuses it.
+    let limit_clause = limit.map_or_else(String::new, |limit| {
+        format!(" LIMIT {}", i64::try_from(limit).unwrap_or(i64::MAX))
+    });
+    let sql = format!("SELECT * FROM memories {where_clause} ORDER BY {order_by}{limit_clause}");
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(params_vec), row_to_memory)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
+}
+
+/// Active, unprotected memories of `scope` to curate first when the scope is
+/// over its budget: the lowest confidence, then the longest unchanged.
+///
+/// Access counts play no part: only `mem query --touch` records an access, so
+/// a count of zero says nothing about whether a memory is used.
+pub fn curation_candidates(conn: &Connection, scope: &str, limit: usize) -> Result<Vec<Memory>> {
+    let confidence_rank = confidence_rank_sql("confidence");
+    let mut stmt = conn.prepare(&format!(
+        "SELECT * FROM memories
+         WHERE {ACTIVE_MEMORY_SQL} AND scope = ?1 AND protected = 0
+         ORDER BY {confidence_rank} ASC, updated_at ASC, name ASC, id ASC
+         LIMIT ?2"
+    ))?;
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let rows = stmt.query_map(params![scope, limit], row_to_memory)?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(Into::into)
 }
@@ -315,10 +358,6 @@ pub fn all_workflows(conn: &Connection, include_superseded: bool) -> Result<Vec<
     let rows = stmt.query_map([], row_to_memory)?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(Into::into)
-}
-
-pub fn workflow_by_ref(conn: &Connection, reference: &str) -> Result<Memory> {
-    workflow_by_ref_in_scopes(conn, reference, None)
 }
 
 pub fn workflow_by_ref_in_scopes(

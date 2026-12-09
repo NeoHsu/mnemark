@@ -102,42 +102,9 @@ CREATE TABLE IF NOT EXISTS graph_semantic_edge_revisions (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE IF NOT EXISTS graph_nodes (
-    id TEXT PRIMARY KEY,
-    kind TEXT NOT NULL,
-    label TEXT NOT NULL,
-    ref_table TEXT,
-    ref_id TEXT,
-    scope TEXT,
-    metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata) AND json_type(metadata) = 'object'),
-    origin TEXT NOT NULL CHECK (origin IN ('deterministic', 'semantic')),
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS graph_edges (
-    id TEXT PRIMARY KEY,
-    source_node_id TEXT NOT NULL,
-    target_node_id TEXT NOT NULL,
-    relation TEXT NOT NULL,
-    confidence TEXT NOT NULL CHECK (confidence IN ('EXTRACTED', 'INFERRED', 'AMBIGUOUS')),
-    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending', 'rejected', 'superseded')),
-    evidence TEXT,
-    source_ref TEXT,
-    scope TEXT,
-    weight REAL NOT NULL DEFAULT 1.0,
-    origin TEXT NOT NULL CHECK (origin IN ('deterministic', 'semantic')),
-    metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata) AND json_type(metadata) = 'object'),
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY(source_node_id) REFERENCES graph_nodes(id),
-    FOREIGN KEY(target_node_id) REFERENCES graph_nodes(id)
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_ambiguities_uid ON ambiguities(uid);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_changelog_uid ON changelog(uid);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_runs_uid ON workflow_runs(uid);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_graph_semantic_revisions_uid ON graph_semantic_edge_revisions(uid);
+-- The graph projection (graph_nodes, graph_edges) is derived state in
+-- index/graph.db. Revision triggers, which tell derived views that they are
+-- stale, are created by crates/mem-core/src/db/revision.rs.
 
 CREATE TRIGGER IF NOT EXISTS enforce_ambiguities_uid_insert
 BEFORE INSERT ON ambiguities WHEN NEW.uid IS NULL OR NEW.uid = ''
@@ -167,13 +134,6 @@ BEGIN SELECT RAISE(ABORT, 'durable event uid is required'); END;
 CREATE INDEX IF NOT EXISTS idx_changelog_memory ON changelog(memory_id);
 CREATE INDEX IF NOT EXISTS idx_changelog_action ON changelog(action);
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_memory ON workflow_runs(memory_id);
-CREATE INDEX IF NOT EXISTS idx_graph_nodes_kind ON graph_nodes(kind);
-CREATE INDEX IF NOT EXISTS idx_graph_nodes_label ON graph_nodes(label);
-CREATE INDEX IF NOT EXISTS idx_graph_edges_source ON graph_edges(source_node_id);
-CREATE INDEX IF NOT EXISTS idx_graph_edges_target ON graph_edges(target_node_id);
-CREATE INDEX IF NOT EXISTS idx_graph_edges_relation ON graph_edges(relation);
-CREATE INDEX IF NOT EXISTS idx_graph_edges_status ON graph_edges(status);
-CREATE INDEX IF NOT EXISTS idx_graph_edges_confidence ON graph_edges(confidence);
 CREATE INDEX IF NOT EXISTS idx_graph_semantic_edges_status ON graph_semantic_edges(status);
 CREATE INDEX IF NOT EXISTS idx_graph_semantic_edges_source ON graph_semantic_edges(source_ref);
 CREATE INDEX IF NOT EXISTS idx_graph_semantic_edges_target ON graph_semantic_edges(target_ref);

@@ -130,6 +130,22 @@ impl TestRuntimeStore {
         String::from_utf8(output.stdout).expect("utf8 stdout")
     }
 
+    /// The installed binary with this store as its home, for a test that
+    /// needs the exit status or a process that runs in the background.
+    #[allow(dead_code)]
+    pub fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(&self.mem);
+        command
+            .current_dir(&self.run_dir)
+            .env("MNEMARK_HOME", &self.home)
+            .env_remove("MNEMARK_LOCK_TIMEOUT");
+        for key in READ_ONLY_ENV {
+            command.env_remove(key);
+        }
+        command.args(args);
+        command
+    }
+
     pub fn run_fail(&self, args: &[&str]) -> String {
         let output = run_installed_mem(&self.mem, &self.run_dir, &self.home, args);
         assert!(

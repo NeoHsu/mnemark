@@ -38,7 +38,6 @@ pub(super) fn prepare_bundle_import(root: &Path, redact_secrets: bool) -> Result
     mem_core::db::validate_store_schema_objects(&conn)?;
     if redact_secrets {
         mem_core::db::redact_store_secrets(&mut conn)?;
-        mem_core::graph::set_graph_dirty(&conn, true)?;
     } else {
         mem_core::db::validate_store_secrets(&conn)?;
     }

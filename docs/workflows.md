@@ -50,7 +50,7 @@ Required fields:
 
 Each step needs an `id` and at least one of `run`, `check`, `manual`, or `ask`.
 Workflow tags must include `workflow:*`, and project-scoped workflows must
-include the matching `project:<owner/repo>` tag. The agent-facing checklist
+include their own scope, such as `project:<owner>/<repo>`, as a tag. The agent-facing checklist
 renders gates before actions, explicit human approval before confirmed steps,
 completion criteria, and separate success/failure recording commands.
 

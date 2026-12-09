@@ -53,6 +53,18 @@ pub struct ArtifactEntry {
     pub record: ArtifactRecord,
 }
 
+/// A digest of the manifest file, or `none` when the store has none. The
+/// graph projection records it, so an artifact change that reached the store
+/// without a write to `memory.db` (a `git pull`, an `artifact add`) still
+/// makes the projection stale.
+pub fn manifest_digest(root: &Path) -> Result<String> {
+    let path = root.join(MANIFEST_FILE);
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok("none".to_string()),
+        _ => super::checksum::file_sha256(&path),
+    }
+}
+
 impl ArtifactManifest {
     pub fn empty() -> Self {
         Self {

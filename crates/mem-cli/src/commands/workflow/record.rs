@@ -8,17 +8,24 @@ pub(super) fn record(conn: &Connection, args: WorkflowRecordArgs) -> Result<()> 
         .map(|scopes| scopes.iter().map(String::as_str).collect::<Vec<_>>());
     let workflow = workflow_by_ref_in_scopes(conn, &args.reference, scope_refs.as_deref())?;
     if workflow.r#type != "workflow" {
-        bail!("memory is not a workflow: {}", workflow.name);
+        return Err(mem_core::error::usage(format!(
+            "memory is not a workflow: {}",
+            workflow.name
+        )));
     }
     if args.source == "manual" && !args.user_confirmed {
-        bail!("source=manual requires --user-confirmed");
+        return Err(mem_core::error::safety_violation(
+            "source=manual requires --user-confirmed",
+        ));
     }
     if args
         .note
         .as_deref()
         .is_some_and(|value| value.len() > 65_536)
     {
-        bail!("workflow run note exceeds 65536 bytes");
+        return Err(mem_core::error::usage(
+            "workflow run note exceeds 65536 bytes",
+        ));
     }
     let note = args
         .note
@@ -32,8 +39,7 @@ pub(super) fn record(conn: &Connection, args: WorkflowRecordArgs) -> Result<()> 
             &args.result,
             note.as_deref(),
             &args.source,
-        )?;
-        mem_core::graph::set_graph_dirty(conn, true)
+        )
     })?;
     let (runs, failures) = workflow_run_counts(conn, &workflow.id)?;
     let mut response = json!({

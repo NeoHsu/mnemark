@@ -4,7 +4,10 @@ use super::events::{
     compatible_uid_expression, effective_event_uid, local_event_id, namespaced_unmapped_id,
 };
 use super::report::DurableEventMergeReport;
-use super::*;
+use anyhow::{Result, bail};
+use rusqlite::{Connection, params};
+
+use crate::util::*;
 
 pub(super) fn merge_ambiguities(
     conn: &Connection,
@@ -15,7 +18,7 @@ pub(super) fn merge_ambiguities(
 ) -> Result<(HashMap<i64, i64>, DurableEventMergeReport)> {
     let mut report = DurableEventMergeReport::default();
     let mut id_map = HashMap::new();
-    if !mem_core::db::table_exists(incoming, "ambiguities")? {
+    if !crate::db::table_exists(incoming, "ambiguities")? {
         return Ok((id_map, report));
     }
     let uid_expr = compatible_uid_expression(incoming, "ambiguities")?;

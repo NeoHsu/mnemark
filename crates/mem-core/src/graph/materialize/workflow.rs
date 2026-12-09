@@ -17,7 +17,7 @@ pub(super) fn add_workflow_edges(conn: &Connection, memory: &Memory) -> Result<(
     let Some(content) = memory.content.as_deref() else {
         return Ok(());
     };
-    let Ok(value) = serde_yaml::from_str::<YamlValue>(content) else {
+    let Ok(value) = crate::workflow::parse_workflow_yaml(content) else {
         return Ok(());
     };
     let Some(mapping) = value.as_mapping() else {

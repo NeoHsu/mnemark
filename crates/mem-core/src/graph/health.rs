@@ -1,13 +1,15 @@
 //! Materialized graph health and curation diagnostics.
 
+use std::path::Path;
+
 use anyhow::Result;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use super::store::{query_json_rows_local, stats};
 
-pub fn graph_health(conn: &Connection) -> Result<Value> {
-    let stats = stats(conn)?;
+pub fn graph_health(conn: &Connection, root: &Path) -> Result<Value> {
+    let stats = stats(conn, root)?;
     let pending_edges: i64 = conn.query_row(
         "SELECT COUNT(*) FROM graph_semantic_edges
          WHERE status = 'pending'

@@ -1,12 +1,14 @@
 //! Public graph API and module wiring.
 //!
-//! Durable semantic assertions live in SQLite; deterministic nodes and edges
-//! are rebuildable projections assembled by the modules below.
+//! Durable semantic assertions live in `memory.db`; deterministic nodes and
+//! edges are a rebuildable projection in `index/graph.db`, assembled by the
+//! modules below.
 
 mod health;
 mod ids;
 mod materialize;
 mod model;
+mod projection_db;
 mod query;
 mod semantic;
 mod store;
@@ -14,18 +16,18 @@ mod store;
 pub use health::graph_health;
 pub use materialize::{ensure_fresh, rebuild};
 pub use model::*;
+#[cfg(test)]
+pub(crate) use projection_db::attach_in_memory;
+pub use projection_db::projection_path;
 pub use query::{
     candidates, explain, export_json, query_neighborhood, resolve_query_start_nodes, shortest_path,
 };
 pub use semantic::{
     ingest_semantic_edges, merge_semantic_edges, review_semantic_edges, set_semantic_edge_status,
 };
-pub use store::{graph_dirty, set_graph_dirty, stats};
+pub use store::stats;
 
 pub const GRAPH_SCHEMA_VERSION: i64 = 1;
-pub const GRAPH_DIRTY_KEY: &str = "graph_dirty";
-pub const GRAPH_SCHEMA_VERSION_KEY: &str = "graph_schema_version";
-pub const GRAPH_LAST_REBUILT_AT_KEY: &str = "graph_last_rebuilt_at";
 
 const DETERMINISTIC: &str = "deterministic";
 const SEMANTIC: &str = "semantic";

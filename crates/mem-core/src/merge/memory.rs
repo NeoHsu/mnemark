@@ -1,21 +1,27 @@
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use super::sanitize::sanitize_incoming_memory;
-use super::*;
+use anyhow::Result;
+use rusqlite::{Connection, params};
+use serde_json::json;
+
+use crate::db::*;
+use crate::util::*;
 
 #[derive(Debug, Default)]
-pub(super) struct MemoryMergeState {
-    pub(super) imported: usize,
-    pub(super) identical: usize,
-    pub(super) conflicts: usize,
-    pub(super) trusted_updates: usize,
-    pub(super) rejected_lower_trust: usize,
-    pub(super) regenerated_ids: usize,
-    pub(super) workflow_review_required: usize,
-    pub(super) unattested_manual_downgraded: usize,
-    pub(super) changed_index_ids: Vec<String>,
-    pub(super) memory_id_map: HashMap<String, String>,
-    pub(super) review_memory_ids: HashSet<String>,
+pub struct MemoryMergeState {
+    pub imported: usize,
+    pub identical: usize,
+    pub conflicts: usize,
+    pub trusted_updates: usize,
+    pub rejected_lower_trust: usize,
+    pub regenerated_ids: usize,
+    pub workflow_review_required: usize,
+    pub unattested_manual_downgraded: usize,
+    pub changed_index_ids: Vec<String>,
+    pub memory_id_map: HashMap<String, String>,
+    pub review_memory_ids: HashSet<String>,
 }
 
 pub(super) fn merge_memories(
@@ -36,7 +42,7 @@ pub(super) fn merge_memories(
             memory.protected = false;
             state.unattested_manual_downgraded += 1;
         }
-        if let Err(err) = workflow_core::validate_record_content(&memory) {
+        if let Err(err) = crate::workflow::validate_record_content(&memory) {
             add_workflow_review_record(conn, source_db, &memory, &err)?;
             state.workflow_review_required += 1;
             continue;

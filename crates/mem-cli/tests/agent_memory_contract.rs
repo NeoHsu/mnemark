@@ -68,12 +68,10 @@ fn read_commands_never_initialize_migrate_or_repair_implicitly() {
     ]);
     let conn = Connection::open(stale.join("memory.db")).expect("open stale store");
     conn.execute(
-        "INSERT INTO metadata (key, value, updated_at)
-         VALUES ('index_dirty', 'true', CURRENT_TIMESTAMP)
-         ON CONFLICT(key) DO UPDATE SET value = 'true', updated_at = CURRENT_TIMESTAMP",
+        "UPDATE metadata SET value = 'revision-the-index-never-saw' WHERE key = 'memories_revision'",
         [],
     )
-    .expect("mark index dirty");
+    .expect("make the index stale");
     drop(conn);
     let before = fs::read(stale.join("memory.db")).expect("read db before");
     let error = stale.run_fail(&["query", "stale", "--no-touch"]);

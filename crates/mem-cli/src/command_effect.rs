@@ -68,6 +68,13 @@ impl CommandEffect {
             || !matches!(self.network, NetworkEffect::None)
     }
 
+    /// True when the command must not hold the store lock from start to end:
+    /// it waits on a network peer, and takes the lock itself around each
+    /// local step instead.
+    pub(crate) const fn locks_in_steps(self) -> bool {
+        !matches!(self.network, NetworkEffect::None)
+    }
+
     pub(crate) fn classify(command: &Command, store_exists: bool) -> Self {
         let read_only = || Self::new(StoreAccess::ReadOnly);
         let exclusive = || Self::new(StoreAccess::ExclusiveLock);
@@ -84,7 +91,7 @@ impl CommandEffect {
             }
             Command::Query(args) if args.touch && !args.no_touch => exclusive().durable(),
             Command::Query(args) if args.repair_index => exclusive().rebuildable(),
-            Command::Query(_) => read_only(),
+            Command::Query(_) | Command::Show(_) => read_only(),
             Command::Prime(args) if args.focus.is_some() && store_exists => {
                 exclusive().rebuildable()
             }
@@ -204,6 +211,7 @@ mod tests {
             (&["mem", "setup", "pi"], false, none.output_file()),
             (&["mem", "migrate", "--dry-run"], true, read),
             (&["mem", "query", "term"], true, read),
+            (&["mem", "show", "name", "id:other"], true, read),
             (
                 &["mem", "query", "term", "--touch"],
                 true,
@@ -301,6 +309,14 @@ mod tests {
             assert_eq!(effect(args, *store_exists), *expected, "{}", args.join(" "));
         }
 
+        // Only a command that reaches the network releases the lock while it
+        // runs; every other writer holds it from start to end.
+        assert!(effect(&["mem", "sync"], true).locks_in_steps());
+        assert!(effect(&["mem", "sync", "--push"], true).locks_in_steps());
+        assert!(!effect(&["mem", "sync", "--dry-run"], true).locks_in_steps());
+        assert!(!effect(&["mem", "save", "--name", "x", "--content", "y"], true).locks_in_steps());
+        assert!(!effect(&["mem", "bundle", "export", "store.tgz"], true).locks_in_steps());
+
         assert!(!effect(&["mem", "query", "anything"], true).mutates());
         assert!(effect(&["mem", "save", "--name", "x", "--content", "y"], true).mutates());
         assert!(!effect(&["mem", "setup", "pi", "--dry-run"], false).mutates());
@@ -314,6 +330,7 @@ mod tests {
             &["mem", "migrate"],
             &["mem", "save", "--name", "x", "--content", "x"],
             &["mem", "query"],
+            &["mem", "show", "x"],
             &["mem", "prime"],
             &["mem", "doctor"],
             &["mem", "sync"],

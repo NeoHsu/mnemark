@@ -148,7 +148,9 @@ mod read_only_tree {
 fn read_only_store_directory_serves_reads_without_changing_files() {
     let repo = TestRepo::new("read-only-store");
     seed_store(&repo);
+    repo.run(&["graph", "rebuild"]);
     assert!(!repo.join("memory.db-wal").exists());
+    assert!(!repo.join("index/graph.db-wal").exists());
     let Some(_read_only) = read_only_tree::ReadOnlyTree::new(repo.path()) else {
         return;
     };
@@ -170,6 +172,13 @@ fn read_only_store_directory_serves_reads_without_changing_files() {
         "--checklist",
     ]);
     assert!(checklist.contains("Summarize sprint status"), "{checklist}");
+    // The graph projection is a WAL database in `index/`; it is read as a
+    // snapshot too.
+    let stats = parse_json(&repo.run(&["--read-only", "graph", "stats"]));
+    assert_eq!(stats["dirty"], false, "{stats}");
+    assert!(stats["nodes"].as_i64().unwrap_or_default() > 0, "{stats}");
+    let review = repo.run(&["--read-only", "graph", "review"]);
+    assert!(review.contains("\"status\""), "{review}");
 
     assert_eq!(read_only_tree::snapshot(repo.path()), before);
 }

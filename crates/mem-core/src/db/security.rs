@@ -134,8 +134,6 @@ pub fn validate_store_schema_objects(conn: &Connection) -> Result<()> {
         "metadata",
         "graph_semantic_edges",
         "graph_semantic_edge_revisions",
-        "graph_nodes",
-        "graph_edges",
     ];
     const REQUIRED_TABLES: &[&str] = &[
         "memories",
@@ -189,6 +187,7 @@ pub fn validate_store_schema_objects(conn: &Connection) -> Result<()> {
             row.get::<_, Option<String>>(2)?,
         ))
     })?;
+    let revision_triggers = super::revision_triggers();
     let mut found_tables = BTreeSet::new();
     let mut found_triggers = BTreeSet::new();
     for row in rows {
@@ -198,19 +197,25 @@ pub fn validate_store_schema_objects(conn: &Connection) -> Result<()> {
                 found_tables.insert(name);
             }
             "trigger" => {
-                let Some((_, table, action)) = UID_TRIGGERS
+                let expected = if let Some((_, table, action)) = UID_TRIGGERS
                     .iter()
                     .find(|(expected, _, _)| *expected == name)
-                else {
+                {
+                    format!(
+                        "CREATE TRIGGER {name} BEFORE {action} ON {table} \
+                         WHEN NEW.uid IS NULL OR NEW.uid = '' \
+                         BEGIN SELECT RAISE(ABORT, 'durable event uid is required'); END"
+                    )
+                } else if let Some((_, sql)) = revision_triggers
+                    .iter()
+                    .find(|(expected, _)| *expected == name)
+                {
+                    sql.clone()
+                } else {
                     return Err(error::integrity(format!(
                         "store contains unexpected trigger: {name}"
                     )));
                 };
-                let expected = format!(
-                    "CREATE TRIGGER {name} BEFORE {action} ON {table} \
-                     WHEN NEW.uid IS NULL OR NEW.uid = '' \
-                     BEGIN SELECT RAISE(ABORT, 'durable event uid is required'); END"
-                );
                 let actual = sql
                     .ok_or_else(|| error::integrity(format!("store trigger {name} has no SQL")))?;
                 if normalize_schema_sql(&actual) != normalize_schema_sql(&expected) {
@@ -231,17 +236,16 @@ pub fn validate_store_schema_objects(conn: &Connection) -> Result<()> {
         .iter()
         .any(|name| !found_tables.contains(*name))
     {
-        return Err(error::integrity(
-            "store is missing durable schema-v5 tables",
-        ));
+        return Err(error::integrity("store is missing durable tables"));
     }
     let expected_triggers = UID_TRIGGERS
         .iter()
         .map(|(name, _, _)| (*name).to_string())
+        .chain(revision_triggers.into_iter().map(|(name, _)| name))
         .collect();
     if found_triggers != expected_triggers {
         return Err(error::integrity(
-            "store trigger set does not match schema v5",
+            "store trigger set does not match the store schema",
         ));
     }
     Ok(())

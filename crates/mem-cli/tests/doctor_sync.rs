@@ -310,6 +310,36 @@ fn doctor_warns_when_policy_and_hook_pin_another_release() {
         assert_eq!(find_check(&report["checks"], id)["status"], "ok", "{id}");
     }
 
+    // An earlier patch of this minor release keeps working, so its wiring is
+    // fine as it is; there is none before the first patch.
+    let release = env!("CARGO_PKG_VERSION");
+    let mut numbers = release.split('.');
+    let (major, minor) = (
+        numbers.next().expect("major"),
+        numbers.next().expect("minor"),
+    );
+    let earlier_patch = format!("{major}.{minor}.0");
+    if earlier_patch != release {
+        for file in [".claude/CLAUDE.md", ".claude/settings.json"] {
+            let path = base.join(file);
+            let pinned = fs::read_to_string(&path)
+                .expect("wiring file")
+                .replace(&current, &format!("--skill-version {earlier_patch}"));
+            fs::write(&path, pinned).expect("pin an earlier patch");
+        }
+        let report = doctor();
+        for id in ["claude-code.policy", "claude-code.session_hook"] {
+            let entry = find_check(&report["checks"], id);
+            assert_eq!(entry["status"], "ok", "{id}: {entry}");
+            assert!(
+                entry["detail"].as_str().expect("detail").contains(&format!(
+                    "for mem {earlier_patch}, which mem {release} accepts"
+                )),
+                "{id}: {entry}"
+            );
+        }
+    }
+
     fs::remove_dir_all(base).ok();
 }
 

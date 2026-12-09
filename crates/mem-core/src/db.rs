@@ -3,9 +3,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{INDEX_DIRTY_KEY, util::now};
+use crate::util::now;
 
-pub(crate) const SCHEMA_VERSION: i64 = 5;
+pub(crate) const SCHEMA_VERSION: i64 = 6;
 
 pub fn supported_schema_version() -> i64 {
     SCHEMA_VERSION
@@ -44,28 +44,36 @@ mod metadata;
 mod migration;
 mod read_only;
 mod reporting;
+mod revision;
 mod security;
 mod workflow_runs;
 
-pub use ambiguity::{
-    add_ambiguity_record, ambiguity_by_id, ambiguity_rows, resolve_ambiguity_record,
-};
-pub use changelog::log_change;
-pub use introspection::{column_exists, table_exists};
+// The items mem-cli uses are public; the rest serve only mem-core.
+pub(crate) use ambiguity::resolve_ambiguity_record;
+pub use ambiguity::{add_ambiguity_record, ambiguity_by_id, ambiguity_rows};
+pub(crate) use changelog::log_change;
+pub(crate) use introspection::{column_exists, table_exists};
 pub use memory::{
-    ACTIVE_MEMORY_SQL, active_expired_memories, active_memory_count, all_memories,
-    all_memories_compatible, all_workflows, gc_candidate_memories, graph_memories,
-    insert_memory_record, list_memories_filtered, memories_by_ids, memory_by_id, memory_by_name,
-    memory_by_name_in_scope, memory_count, memory_is_active, ranked_prime_memories,
-    resolve_memory_ref, resolve_memory_ref_in_scopes, unique_memory_id, update_memory_from_merge,
-    workflow_by_ref, workflow_by_ref_in_scopes,
+    ACTIVE_MEMORY_SQL, MemoryListFilter, MemoryListOrder, active_memory_count, all_memories,
+    all_memories_compatible, all_workflows, curation_candidates, list_memories_filtered,
+    memories_by_ids, memory_by_id, memory_by_name_in_scope, memory_count, memory_is_active,
+    ranked_prime_memories, resolve_memory_ref_in_scopes, unique_memory_id,
+    workflow_by_ref_in_scopes,
 };
-pub use metadata::{
-    STORE_ID_KEY, ensure_store_id, index_dirty, new_event_uid, set_index_dirty, store_id,
+pub(crate) use memory::{
+    active_expired_memories, gc_candidate_memories, graph_memories, insert_memory_record,
+    memory_by_name, update_memory_from_merge,
 };
-pub use migration::{migrate_schema, schema_compatibility_required};
+pub(crate) use metadata::{ensure_store_id, new_event_uid, store_id};
+pub(crate) use migration::migrate_schema;
+pub use migration::schema_compatibility_required;
+pub(crate) use read_only::attach_read_only_database;
 pub use read_only::open_read_only_database;
 pub use reporting::{grouped_count, query_json_rows};
+pub(crate) use revision::{
+    GRAPH_REVISION_KEY, MEMORIES_REVISION_KEY, capture_memory_changes, install_revision_tracking,
+    revision, revision_triggers, take_changed_memory_ids,
+};
 pub use security::{redact_store_secrets, validate_store_schema_objects, validate_store_secrets};
 pub use workflow_runs::{log_workflow_run, workflow_run_counts, workflow_run_stats};
 
@@ -166,10 +174,9 @@ mod tests {
             .expect("schema version");
         assert_eq!(version, SCHEMA_VERSION);
         for key in [
-            STORE_ID_KEY,
-            INDEX_DIRTY_KEY,
-            "graph_dirty",
-            "graph_schema_version",
+            metadata::STORE_ID_KEY,
+            MEMORIES_REVISION_KEY,
+            GRAPH_REVISION_KEY,
         ] {
             let count: i64 = conn
                 .query_row(
@@ -180,12 +187,7 @@ mod tests {
                 .expect("metadata key count");
             assert_eq!(count, 1, "missing metadata key {key}");
         }
-        for table in [
-            "graph_nodes",
-            "graph_edges",
-            "graph_semantic_edges",
-            "graph_semantic_edge_revisions",
-        ] {
+        for table in ["graph_semantic_edges", "graph_semantic_edge_revisions"] {
             let exists: i64 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -298,14 +300,65 @@ mod tests {
     }
 
     #[test]
-    fn index_dirty_round_trips_through_metadata() {
-        let conn = initialized_conn();
+    fn v6_moves_the_projection_out_and_keeps_one_unique_index_per_uid() {
+        let conn = Connection::open_in_memory().expect("open memory db");
+        conn.execute_batch(include_str!("../../../schema/memory-schema.sql"))
+            .expect("apply schema");
+        // The v5 layout: projection tables, dirty flags, and a named unique
+        // index beside the inline UNIQUE constraint of each event table.
+        conn.execute_batch(
+            "CREATE TABLE graph_nodes (id TEXT PRIMARY KEY);
+             CREATE TABLE graph_edges (id TEXT PRIMARY KEY,
+                 source_node_id TEXT REFERENCES graph_nodes(id));
+             CREATE INDEX idx_graph_edges_source ON graph_edges(source_node_id);
+             INSERT INTO metadata (key, value) VALUES
+                 ('store_id', 'store'), ('graph_dirty', 'false'), ('index_dirty', 'false'),
+                 ('graph_schema_version', '1'), ('graph_last_rebuilt_at', 'then');
+             CREATE UNIQUE INDEX idx_ambiguities_uid ON ambiguities(uid);
+             CREATE UNIQUE INDEX idx_changelog_uid ON changelog(uid);
+             CREATE UNIQUE INDEX idx_workflow_runs_uid ON workflow_runs(uid);
+             CREATE UNIQUE INDEX idx_graph_semantic_revisions_uid
+                 ON graph_semantic_edge_revisions(uid);
+             PRAGMA user_version = 5;",
+        )
+        .expect("create v5 layout");
+        assert!(schema_compatibility_required(&conn).expect("check v5"));
 
-        assert!(index_dirty(&conn).expect("migration marks index dirty"));
-        set_index_dirty(&conn, true).expect("set dirty");
-        assert!(index_dirty(&conn).expect("dirty"));
-        set_index_dirty(&conn, false).expect("clear dirty");
-        assert!(!index_dirty(&conn).expect("clean"));
+        migrate_schema(&conn).expect("migrate to v6");
+
+        assert!(!schema_compatibility_required(&conn).expect("check v6"));
+        validate_store_schema_objects(&conn).expect("v6 objects are trusted");
+        for table in ["graph_nodes", "graph_edges"] {
+            assert!(
+                !table_exists(&conn, table).expect("table check"),
+                "{table} stayed"
+            );
+        }
+        let legacy_keys: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM metadata WHERE key IN
+                 ('graph_dirty', 'index_dirty', 'graph_schema_version', 'graph_last_rebuilt_at')",
+                [],
+                |row| row.get(0),
+            )
+            .expect("legacy keys");
+        assert_eq!(legacy_keys, 0);
+        let named_uid_indexes: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%_uid'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("uid indexes");
+        assert_eq!(named_uid_indexes, 0, "an inline UNIQUE already indexes uid");
+        let duplicate = conn.execute_batch(
+            "INSERT INTO changelog (uid, memory_id, action) VALUES ('u', 'm', 'save');
+             INSERT INTO changelog (uid, memory_id, action) VALUES ('u', 'm', 'save');",
+        );
+        assert!(duplicate.is_err(), "uid must stay unique");
+
+        migrate_schema(&conn).expect("migrate again");
+        assert!(!schema_compatibility_required(&conn).expect("check after repair"));
     }
 
     #[test]
@@ -355,5 +408,47 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["memory_ids"], json!(["a", "b"]));
         assert_eq!(rows[0]["context"]["kind"], "merge_conflict");
+    }
+
+    #[test]
+    fn filtered_lists_order_before_they_limit() {
+        let conn = initialized_conn();
+        for (id, created_at, access_count) in [
+            ("old_busy", "2026-01-01T00:00:00Z", 9),
+            ("middle", "2026-02-01T00:00:00Z", 1),
+            ("newest", "2026-03-01T00:00:00Z", 0),
+        ] {
+            let mut row = memory(id, id);
+            row.created_at = created_at.to_string();
+            row.updated_at = created_at.to_string();
+            row.access_count = access_count;
+            insert_memory_record(&conn, &row).expect("insert memory");
+        }
+        let ids = |order, limit| {
+            let filter = MemoryListFilter {
+                order,
+                limit,
+                ..MemoryListFilter::default()
+            };
+            list_memories_filtered(&conn, &filter)
+                .expect("list memories")
+                .into_iter()
+                .map(|memory| memory.id)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            ids(MemoryListOrder::Newest, None),
+            vec!["newest", "middle", "old_busy"]
+        );
+        assert_eq!(
+            ids(MemoryListOrder::Newest, Some(2)),
+            vec!["newest", "middle"]
+        );
+        assert_eq!(
+            ids(MemoryListOrder::MostAccessed, Some(1)),
+            vec!["old_busy"]
+        );
+        assert_eq!(ids(MemoryListOrder::Newest, Some(usize::MAX)).len(), 3);
     }
 }

@@ -70,7 +70,7 @@ pub(super) fn check_store(checks: &mut Vec<Value>, app: &App) -> Result<()> {
                     Some("stop using the store until `mem doctor` and `mem migrate --dry-run` succeed"),
                 )),
             }
-            match mem_core::graph::stats(&conn) {
+            match mem_core::graph::stats(&conn, &app.root) {
                 Ok(graph_stats) => checks.push(check(
                     "graph",
                     if graph_stats.dirty { "warn" } else { "ok" },
@@ -146,29 +146,35 @@ pub(super) fn check_store(checks: &mut Vec<Value>, app: &App) -> Result<()> {
                 )),
             }
         }
-        let index_stale = memory_index::is_stale(app);
-        match memory_index::validate_physical_index(app) {
-            Ok(()) if !index_stale => checks.push(check(
+        let index_state = app
+            .read_conn()
+            .and_then(|conn| memory_index::state(&conn, &app.index_path));
+        match index_state {
+            Ok(memory_index::IndexState::Current) => checks.push(check(
                 "index",
                 "ok",
                 "search index present and current".to_string(),
                 None,
             )),
-            Ok(()) => checks.push(check(
+            Ok(memory_index::IndexState::Stale) => checks.push(check(
                 "index",
                 "warn",
-                "search index is marked stale".to_string(),
+                "search index is stale: it reflects an earlier revision of the memories"
+                    .to_string(),
                 Some("run `mem reindex`"),
             )),
-            Err(error) => {
-                let compatibility = memory_index::is_compatibility_error(&error);
-                checks.push(check(
-                    "index",
-                    if compatibility { "warn" } else { "error" },
-                    format!("search index is unavailable: {error:#}"),
-                    Some("inspect the index path, then run `mem reindex`"),
-                ));
-            }
+            Ok(memory_index::IndexState::Unusable(reason)) => checks.push(check(
+                "index",
+                "warn",
+                format!("search index is unavailable: {reason}"),
+                Some("inspect the index path, then run `mem reindex`"),
+            )),
+            Err(error) => checks.push(check(
+                "index",
+                "error",
+                format!("search index is unavailable: {error:#}"),
+                Some("inspect the index path, then run `mem reindex`"),
+            )),
         }
         check_store_permissions(checks, app);
         let git_dir = app.root.join(".git");

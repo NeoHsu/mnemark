@@ -125,6 +125,46 @@
       "expected_top": "project_orion_handoff",
       "forbidden": ["incident_rollback_guide"],
       "recall_at_k_min": 1.0
+    },
+    {
+      "id": "uppercase-query-matches-lowercase-text",
+      "query": "ORION HANDOFF CHECKLIST",
+      "scope": "project:example/eval",
+      "limit": 3,
+      "relevant": ["project_orion_handoff", "global_orion_handoff"],
+      "expected_top": "project_orion_handoff",
+      "forbidden": ["incident_rollback_guide"],
+      "recall_at_k_min": 1.0
+    },
+    {
+      "id": "lowercase-query-matches-uppercase-text",
+      "query": "sha-256 checksums",
+      "scope": "project:example/eval",
+      "limit": 3,
+      "relevant": ["release_checksum_procedure"],
+      "expected_top": "release_checksum_procedure",
+      "forbidden": ["concise_reply_preference"],
+      "recall_at_k_min": 1.0
+    },
+    {
+      "id": "operator-words-are-searched-as-text",
+      "query": "do NOT publish a production release without explicit approval",
+      "scope": "project:example/eval",
+      "limit": 3,
+      "relevant": ["release_approval_policy"],
+      "expected_top": "release_approval_policy",
+      "forbidden": ["concise_reply_preference"],
+      "recall_at_k_min": 1.0
+    },
+    {
+      "id": "dangling-operator-word-is-not-a-syntax-error",
+      "query": "stop rollout AND restore verified backup OR",
+      "scope": "project:example/eval",
+      "limit": 3,
+      "relevant": ["incident_rollback_guide"],
+      "expected_top": "incident_rollback_guide",
+      "forbidden": ["concise_reply_preference"],
+      "recall_at_k_min": 1.0
     }
   ],
   "prime_cases": [

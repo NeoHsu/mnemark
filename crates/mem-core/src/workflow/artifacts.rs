@@ -36,8 +36,7 @@ pub fn validate_artifact_references(
     store_root: &Path,
     repo_root: Option<&Path>,
 ) -> Result<WorkflowArtifactReport> {
-    let value: YamlValue = serde_yaml::from_str(content)
-        .map_err(|source| error::usage(format!("parse workflow YAML/JSON: {source}")))?;
+    let value = super::parse_workflow_yaml(content)?;
     let mapping = value
         .as_mapping()
         .ok_or_else(|| error::usage("workflow content must be a YAML/JSON object"))?;

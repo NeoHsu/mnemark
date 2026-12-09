@@ -293,6 +293,84 @@ fn skill_version_gate_fails_before_store_discovery() {
     fs::remove_dir_all(config_root).ok();
 }
 
+/// Runs the skill gate for `skill_version`: its exit code, stdout, and stderr.
+fn skill_gate(skill_version: &str) -> (Option<i32>, serde_json::Value, String) {
+    let output = Command::new(mem_bin())
+        .args([
+            "--json-errors",
+            "contract",
+            "--skill-version",
+            skill_version,
+        ])
+        .output()
+        .expect("run skill gate");
+    let stdout = serde_json::from_slice(&output.stdout).expect("compatibility report stdout");
+    (
+        output.status.code(),
+        stdout,
+        String::from_utf8_lossy(&output.stderr).to_string(),
+    )
+}
+
+#[test]
+fn skill_version_gate_accepts_earlier_patches_of_this_minor_release() {
+    let release = env!("CARGO_PKG_VERSION");
+    let numbers = release
+        .split('.')
+        .map(|number| number.parse::<u64>().expect("plain release version"))
+        .collect::<Vec<_>>();
+    let [major, minor, patch] = numbers[..] else {
+        panic!("release version {release} is not MAJOR.MINOR.PATCH");
+    };
+    let first_patch = format!("{major}.{minor}.0");
+
+    for accepted in [release.to_string(), first_patch.clone()] {
+        let (code, stdout, stderr) = skill_gate(&accepted);
+        assert_eq!(code, Some(0), "{accepted}: {stderr}");
+        assert!(stderr.is_empty(), "{accepted}: {stderr}");
+        let compatibility = &stdout["skill_compatibility"];
+        assert_eq!(compatibility["compatible"], true, "{accepted}");
+        assert_eq!(compatibility["recommended_action"], "proceed", "{accepted}");
+        assert!(compatibility["update_command"].is_null(), "{accepted}");
+        assert_eq!(compatibility["skill_version"], accepted);
+        assert_eq!(
+            compatibility["accepted_skill_versions"],
+            serde_json::json!({"oldest": first_patch, "newest": release})
+        );
+    }
+
+    // A later patch may rely on what this release lacks, and another minor
+    // release may change the contracts.
+    let later_patch = format!("{major}.{minor}.{}", patch + 1);
+    let next_minor = format!("{major}.{}.0", minor + 1);
+    for rejected in [later_patch.as_str(), next_minor.as_str()] {
+        let (code, stdout, stderr) = skill_gate(rejected);
+        assert_eq!(code, Some(2), "{rejected}");
+        assert_eq!(stdout["skill_compatibility"]["compatible"], false);
+        let error: serde_json::Value = serde_json::from_str(stderr.trim()).expect("json error");
+        assert_eq!(error["code"], "version_mismatch");
+        assert!(
+            error["message"]
+                .as_str()
+                .expect("message")
+                .starts_with(&format!(
+                    "mem {release} is older than mnemark skill {rejected}"
+                )),
+            "{error}"
+        );
+    }
+    if minor > 0 {
+        let previous_minor = format!("{major}.{}.{}", minor - 1, patch + 10);
+        let (code, stdout, stderr) = skill_gate(&previous_minor);
+        assert_eq!(code, Some(2), "{previous_minor}");
+        assert_eq!(
+            stdout["skill_compatibility"]["update_command"],
+            "mem setup <platform>"
+        );
+        assert!(stderr.contains("is older than mem"), "{stderr}");
+    }
+}
+
 #[test]
 fn skill_version_gate_asks_for_a_newer_mem_instead_of_an_older_skill() {
     let output = Command::new(mem_bin())

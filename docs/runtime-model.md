@@ -14,7 +14,7 @@ CI/release                        index/
 ```
 
 `memory.db` is the runtime source of truth for an individual knowledge store,
-but it is not tracked in this project. Schema-v5 stores reject unexpected
+but it is not tracked in this project. Schema-v6 stores reject unexpected
 application tables, views, or trigger definitions; do not extend the runtime
 database with ad hoc DDL. Keep real memory databases in a private data repo, a
 local `MNEMARK_HOME`, or a `knowledge_home` configured in
@@ -26,10 +26,12 @@ encryption when at-rest encryption is required. See
 limitation, and bundle-authenticity boundary.
 
 `manifest.toml` and `artifacts/` travel with the store when you keep reusable
-cross-project helper files there. `index/` is ignored and can be rebuilt with
-`mem reindex`. Graph materialization lives in SQLite (`graph_nodes`,
-`graph_edges`) and is rebuildable with `mem graph rebuild`; durable semantic
-assertions and append-only revisions live in `graph_semantic_edges` and
+cross-project helper files there. `index/` holds derived state only, which Git
+sync and bundles never carry: the Tantivy search index in `index/search/`,
+rebuilt with `mem reindex`, and the graph projection (`graph_nodes`,
+`graph_edges`) in the SQLite file `index/graph.db`, rebuilt with
+`mem graph rebuild`. Durable semantic assertions and their append-only
+revisions live in `memory.db`, in `graph_semantic_edges` and
 `graph_semantic_edge_revisions`.
 
 ## Store discovery
@@ -53,7 +55,7 @@ the effect boundary process-enforced. Query only records access when `--touch`
 is explicit and never repairs a stale index unless `--repair-index` is explicit.
 `mem prime --focus ...`, graph explain/path/query/
 export, `graph candidates --unlinked`, and workflow graph-context reads take the
-store lock because they may rebuild dirty or missing graph materialization.
+store lock because they may rebuild a stale or missing graph projection.
 `prime --focus` and `graph query` can also repair a stale Tantivy index before
 lexical start-node resolution.
 
@@ -72,30 +74,62 @@ priority is:
 
 ## Writes and index state
 
-Writes update SQLite in a transaction, write durable UID-addressed
-changelog/side-state rows, and mark graph materialization dirty before updating
-the Tantivy index. Writes remove group and other permissions from the store
+Writes update SQLite in a transaction and write durable UID-addressed
+changelog/side-state rows, then update the Tantivy index. Writes remove group and other permissions from the store
 root, `memory.db`, and the lock file without adding any, so a new store gets
 Unix modes 0700 and 0600, and a store its owner made read-only stays
 read-only; `mem doctor` reports group or other access. Read commands never
 initialize or migrate a store. Schema upgrades and same-version compatibility
 repairs are explicit through `mem migrate --dry-run` and backup-first
-`mem migrate`. The graph index is deterministic local context and can be rebuilt
-from active SQLite memories, workflow run records, durable semantic assertions,
-`manifest.toml`, and artifacts. It is not an embedding index and has no external
-provider requirement. Graph-dependent reads rebuild only when dirty/schema-stale
-or when rebuildable materialized tables are missing; `mem graph stats` is
-deliberately non-mutating. Durable semantic tables are never silently recreated
-as if their data were disposable.
+`mem migrate`. The graph projection is deterministic local context and can be
+rebuilt from active SQLite memories, workflow run records, durable semantic
+assertions, `manifest.toml`, and artifacts. It is not an embedding index and has
+no external provider requirement. Graph-dependent reads rebuild it only when it
+is stale or missing; `mem graph stats` is deliberately non-mutating. Durable
+semantic tables are never silently recreated as if their data were disposable.
+
+### Revisions
+
+`memory.db` keeps two revision tokens in its `metadata` table.
+`memories_revision` changes with every write to a memory's content or metadata;
+`graph_revision` changes with it and also with every write to semantic edges or
+workflow runs. SQLite triggers replace a token inside the transaction of the
+write that changes it, so no write path can forget to, and a write by any
+process, a Git pull, or a bundle import moves it too. Recording access with
+`query --touch` changes neither.
+
+Derived views record what they were built from. The search index stores the
+`memories_revision` it reflects in its Tantivy commit, and the graph projection
+stores the `graph_revision`, a digest of `manifest.toml`, and its own schema
+version. A view is current only while what it recorded still matches, so a view
+that missed a write reads as stale instead of answering as if it were complete.
+`mem doctor` and `mem graph stats` report the result; neither repairs it.
 
 Managed single-file updates use same-directory staging and platform-aware atomic
 replacement. `mem setup <platform>` snapshots all managed policy, skill,
 symlink, and hook targets before the first write and restores them if a later
 setup step fails.
 
+Every command that writes the store holds `.mem.lock` exclusively from start
+to end, so two writers never interleave; `bundle export` shares it, and reads
+take no lock. A command waits for a lock that another process holds for at
+most `--lock-timeout` seconds (default 30, or `MNEMARK_LOCK_TIMEOUT`) and then
+fails with the retryable `busy` error, exit code 75, having changed nothing.
+
+`mem sync` is the one command that holds the lock in steps: around its local
+checkpoint commit, and again around merging what it fetched. The lock is
+released while Git waits on the remote for `fetch` and `push`, so a slow or
+unreachable remote does not keep other sessions from writing. Whatever they
+write in the meantime is committed before the merge. A lock of its own inside
+the store's Git directory keeps two syncs from running at once; the second one
+fails with `busy`.
+
 SQLite commit and Tantivy update are deliberately separate. If a durable write
-commits but its index update fails, the CLI marks `index_dirty=true` and, with
-`--json-errors`, returns `code: "index_stale_after_write"` plus
+commits but its index update fails, or the process stops between the two, the
+index keeps the revision it last saw. Every later search reports it stale until
+`mem reindex` or an explicit `--repair-index` rebuilds it; a write that needs the
+index, such as the duplicate check of `mem save`, rebuilds it first. A failed
+update returns, with `--json-errors`, `code: "index_stale_after_write"` plus
 `details.durable_write_committed=true`. Treat that as a committed write needing
 index recovery, not as authorization to retry the mutation blindly.
 
@@ -119,34 +153,35 @@ mutation. Keep this matrix aligned with that registry instead of adding lock or
 read-only decisions directly to command dispatch.
 
 “Durable” means user-authored memory, provenance, semantic assertions, workflow
-runs, ambiguity records, config, manifests, or artifacts. Graph projections,
-Tantivy files, and dirty/version metadata are rebuildable local state.
+runs, ambiguity records, config, manifests, or artifacts. Everything in
+`index/`, the Tantivy files and the graph projection with what each was built
+from, is rebuildable local state.
 
 <!-- markdownlint-disable MD013 -->
 
 | Command class | Durable store effect | Rebuildable or external effect | Network |
 | --- | --- | --- | --- |
-| `contract`, default `query`, plain `prime`, `doctor`, memory `stats`/`history`/`export`, `audit`, `retro`, `reconcile`, `context --detect`, `config show`, `bundle inspect`, ordinary workflow/artifact reads, `graph stats`/`review`, ordinary `graph candidates` | None | None | None |
+| `contract`, default `query`, `show`, plain `prime`, `doctor`, memory `stats`/`history`/`export`, `audit`, `retro`, `reconcile`, `context --detect`, `config show`, `bundle inspect`, ordinary workflow/artifact reads, `graph stats`/`review`, ordinary `graph candidates` | None | None | None |
 | `query --touch` | Access telemetry | None | None |
 | `query --repair-index`, `reindex` | None | Tantivy index and index metadata | None |
 | `graph rebuild` | None | Replaces graph projection and its metadata | None |
-| Graph explain/path/export, `graph candidates --unlinked`, `workflow show --with-graph-context` | None | Graph projection when dirty/stale/missing | None |
+| Graph explain/path/export, `graph candidates --unlinked`, `workflow show --with-graph-context` | None | Graph projection when stale or missing | None |
 | `prime --focus`, `graph query` | None | Graph projection and stale Tantivy repair when needed | None |
-| `save`, update/supersede/delete, `gc`, `audit --fix`, workflow record, ambiguity writes | SQLite durable state | Index update; graph marked dirty | None |
+| `save`, update/supersede/delete, `gc`, `audit --fix`, workflow record, ambiguity writes | SQLite durable state | Index update; the graph projection reads as stale | None |
 | Graph ingest/accept/reject | Durable semantic edge/revision and ambiguity state | Graph projection refresh | None |
-| Artifact add/update/remove | `manifest.toml` and artifact files | None | None |
+| Artifact add/update/remove | `manifest.toml` and artifact files | None; the graph projection reads as stale | None |
 | `init` | New store and schema | New Tantivy index and permission hardening | None |
 | `migrate --dry-run` | None | Compatibility report only | None |
-| `migrate` | Backup plus transactional schema write | Index/graph compatibility state as required | None |
+| `migrate` | Backup plus transactional schema write; schema v6 also compacts `memory.db` | Replaces a pre-v6 index layout and rebuilds a stale search index | None |
 | `setup list`, `setup <platform> --dry-run` | None | None | None |
 | `setup <platform>` | None | Atomically replaced user-level policy/skill/hook files and transactional rollback across setup targets | None |
 | `workflow new` | None | Requested YAML scaffold file; no store required | None |
 | `workflow validate --file` | None | Reads the requested YAML/JSON only; `--check-artifacts` also inspects explicitly referenced store/repository files | None |
-| JSON/Markdown import, DB merge, bundle import | Destination durable state | Batched index update and graph dirty/refresh state | None |
+| JSON/Markdown import, DB merge, bundle import | Destination durable state | Batched index update; DB merge refreshes the graph projection before it resolves semantic endpoints | None |
 | Bundle export | None in the live store | Online snapshot and output archive | None |
 | `sync --dry-run` | None | Validates DB/worktree secret policy | No fetch/push |
-| `sync` | Possible merged durable state | Local Git checkpoint and index rebuild after pull | Fetch only when a remote exists; never pushes |
-| `sync --push` | Possible merged durable state | Local Git checkpoint and index rebuild after pull | Explicit fetch and push |
+| `sync` | Possible merged durable state | Local Git checkpoint and index refresh after pull | Fetch only when a remote exists; never pushes |
+| `sync --push` | Possible merged durable state | Local Git checkpoint and index refresh after pull | Explicit fetch and push |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -167,9 +202,12 @@ creating or changing any file in the store:
   non-empty `memory.db-wal` is present, it refuses with `safety_violation`
   instead, because an immutable read would miss the committed changes that
   file holds.
-- Tantivy takes its meta lock by creating `index/.tantivy-meta.lock`. When the
-  index directory is not writable, a search opens the index through a lock-free
-  view that refuses every write.
+- Tantivy takes its meta lock by creating `index/search/.tantivy-meta.lock`.
+  When the index directory is not writable, a search opens the index through a
+  lock-free view that refuses every write.
+- The graph projection `index/graph.db` is a WAL database too. `graph stats`,
+  `graph review`, and `doctor` read it as an immutable snapshot under the same
+  conditions, and refuse a non-empty `index/graph.db-wal` the same way.
 - A missing or incompatible index fails with `compatibility` and is never
   rebuilt. Plain `prime`, `query` without text, and `workflow find` read SQLite
   only.
@@ -218,7 +256,9 @@ $MNEMARK_HOME/
     templates/
     snippets/
     references/
-  index/      # rebuildable
+  index/      # rebuildable; never synced or bundled
+    search/   # Tantivy search index
+    graph.db  # graph projection
   .git/       # optional private sync repository
 ```
 

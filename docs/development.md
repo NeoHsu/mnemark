@@ -172,8 +172,25 @@ does not build, so `cargo audit` reports the advisory until Lindera drops it.
 
 ### Index state and schema version
 
-Index stale state lives only in SQLite metadata under `index_dirty`; there is no
-`.stale` file. Tantivy artifacts carry `index/.mnemark-index-version`, owned by
+Derived views are checked against revisions, never against flags. Triggers that
+`crates/mem-core/src/db/revision.rs` installs replace `memories_revision` and
+`graph_revision` in `metadata` inside every write that changes what a view
+reads. `TRACKED_MEMORY_COLUMNS` there lists the memory columns that count; a
+test fails when a new column is neither tracked nor named as untracked, so
+decide for each new column whether a change to it must reach the views. The
+search index stores the `memories_revision` it reflects in its Tantivy commit
+payload (`crates/mem-core/src/index.rs`); the graph projection in
+`index/graph.db` stores the `graph_revision`, the manifest digest, and its
+schema version (`crates/mem-core/src/graph/projection_db.rs`).
+
+A durable write goes through `memory_index::durable_write`, which captures the
+memory ids the transaction changed with TEMP triggers and returns an
+`IndexUpdate`; apply it after the commit with `finish_committed_index_write`.
+An update that cannot run incrementally rebuilds the index. A new source table
+for a view needs revision triggers too: add it to `GRAPH_SOURCE_TABLES` or
+extend the trigger list, and the store schema validation that accepts them.
+
+Tantivy artifacts carry `index/search/.mnemark-index-version`, owned by
 `INDEX_SCHEMA_VERSION` in `crates/mem-core/src/search_index.rs`.
 
 Bump it when indexed fields, field options, tokenizer behavior, normalization,
@@ -185,15 +202,33 @@ query-time boosts, fuzzy construction, SQLite-only filtering, or CLI output.
 CLI/import adapters construct versioned wire requests in
 `crates/mem-core/src/memory_domain.rs`. Validation and normalization produce a
 `SaveRequest`; only that type reaches trust-aware persistence and returns a
-`SaveOutcome`. File input, similarity orchestration, index completion, and
-output rendering remain in `mem-cli`.
+`SaveOutcome`. The other memory writes persist through
+`memory_domain/lifecycle.rs`: update, supersede, soft and hard delete, access
+records, garbage collection, audit repairs, and ambiguity resolution. A
+database merge validates the other store and persists through
+`crates/mem-core/src/merge.rs`. No `mem-cli` handler writes a durable table
+itself; file input, similarity orchestration, index completion, and output
+rendering remain there, and so, for now, do the version and trust checks of
+update, supersede, and delete.
+
+`mem_core::db` and `mem_core::util` export only what `mem-cli` uses; the rest is
+`pub(crate)`. Export an item when the CLI needs it, not in advance.
+
+Memory types, sources, and confidence levels are enums in
+`crates/mem-core/src/vocabulary.rs`. Rows and JSON keep them as text; the CLI
+value parsers, save validation, and trust weights read the enums, and a test
+fails when a `memories` table CHECK list in the schema or a migration differs.
 
 ### Test topology
 
 `mem-cli` disables automatic per-file integration targets.
 `tests/integration.rs` links acceptance modules through one shared `TempDir`
-harness; `doc_drift` remains an explicit separate target. Filter focused runs,
-for example:
+harness; `doc_drift` remains an explicit separate target. Parsers of outside
+input have mutation tests: JSON import records, workflow YAML, semantic edge
+payloads, and merge sources in `crates/mem-core/src/input_mutation_tests.rs`
+(proptest), and bundle unpacking in `crates/mem-cli/src/commands/bundle/archive.rs`.
+They require an error instead of a panic or an escape; they are not
+coverage-guided fuzzing. Filter focused runs, for example:
 
 ```bash
 cargo test -p mnemark --test integration setup::
@@ -217,12 +252,16 @@ commands.
 
 - `model.rs` — public graph types;
 - `ids.rs` — stable node identifiers;
-- `store.rs` — shared SQLite rows and metadata;
+- `store.rs` — shared projection rows and stats;
+- `projection_db.rs` — the projection database in `index/graph.db`, its
+  attachment to a `memory.db` connection, and the build record that decides
+  whether it is fresh;
 - `query/` — resolution, traversal, path, export, and candidates;
 - `materialize/` — deterministic rebuild and extraction;
 - `health.rs` — audit and health reports;
-- `semantic.rs` and `semantic/` — durable validation, ingest, merge, projection,
-  and review.
+- `semantic.rs` and `semantic/` — durable persistence, the validation rules
+  that ingest and merge share (`semantic/validation.rs`), ingest, merge,
+  projection, and review.
 
 Shared primitives belong in `ids` or `store`; semantic code must not depend back
 on deterministic materialization. Add behavior to the narrowest module instead

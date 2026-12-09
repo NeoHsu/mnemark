@@ -53,7 +53,9 @@ pub(crate) fn cmd_update(app: &App, args: UpdateArgs) -> Result<()> {
 
     let update_source = args.source.as_deref().unwrap_or(&old.source).to_string();
     if update_source == "manual" && !args.user_confirmed {
-        bail!("source=manual requires --user-confirmed");
+        return Err(mem_core::error::safety_violation(
+            "source=manual requires --user-confirmed",
+        ));
     }
     if source_priority(&update_source) < source_priority(&old.source) {
         print_json(&json!({
@@ -74,11 +76,10 @@ pub(crate) fn cmd_update(app: &App, args: UpdateArgs) -> Result<()> {
     if let Some(collision) = memory_by_name_in_scope(&conn, &old.name, &new_scope)?
         && collision.id != old.id
     {
-        bail!(
+        return Err(mem_core::error::conflict(format!(
             "memory name already exists in destination scope {}: {}",
-            new_scope,
-            old.name
-        );
+            new_scope, old.name
+        )));
     }
     let new_content = match optional_content(args.content, args.content_file.as_deref())? {
         Some(content) => Some(sanitize_secret_field(
@@ -147,46 +148,23 @@ pub(crate) fn cmd_update(app: &App, args: UpdateArgs) -> Result<()> {
         args.no_validate_workflow,
     )?;
     let now = now();
-    let user_confirmed_at = (update_source == "manual").then(|| now.clone());
-
-    with_transaction(&conn, |conn| {
-        conn.execute(
-            "UPDATE memories
-             SET type = ?1, description = ?2, content = ?3, tags = ?4, scope = ?5,
-                 source = ?6, confidence = ?7, protected = ?8, expires_at = ?9,
-                 origin = 'direct', origin_ref = NULL,
-                 user_confirmed_at = COALESCE(?10, user_confirmed_at),
-                 updated_at = ?11, version = version + 1
-             WHERE id = ?12",
-            params![
-                new_type,
-                description,
-                new_content,
-                tags,
-                new_scope,
-                update_source,
-                confidence,
-                update_source == "manual",
-                expires_at,
-                user_confirmed_at,
-                now,
-                old.id
-            ],
-        )?;
-        log_change(
-            conn,
-            &old.id,
-            "update",
-            old.content.as_deref(),
-            new_content.as_deref(),
-            &update_source,
-        )?;
-        mem_core::graph::set_graph_dirty(conn, true)
+    let update = mem_core::memory_domain::MemoryUpdate {
+        memory_type: &new_type,
+        description: description.as_deref(),
+        content: new_content.as_deref(),
+        tags: &tags,
+        scope: &new_scope,
+        source: &update_source,
+        confidence: &confidence,
+        expires_at: expires_at.as_deref(),
+    };
+    let ((), index_update) = memory_index::durable_write(&conn, |conn| {
+        mem_core::memory_domain::persist_update(conn, &old, &update, &now)
     })?;
     let updated = memory_by_id(&conn, &old.id)?
         .ok_or_else(|| anyhow!("updated memory missing: {}", old.id))?;
     finish_committed_index_write(
-        memory_index::upsert_or_mark_stale(app, &conn, &old.id),
+        index_update.apply(&conn, &app.index_path),
         "memory update",
         json!({"memory_id": old.id, "version": updated.version}),
     )?;
@@ -196,15 +174,12 @@ pub(crate) fn cmd_update(app: &App, args: UpdateArgs) -> Result<()> {
         updated.content.as_deref().unwrap_or_default(),
         &updated.tags,
     );
-    print_write_json(
-        app,
-        json!({
-            "status": "updated",
-            "id": updated.id,
-            "scope": updated.scope,
-            "version": updated.version,
-            "warnings": warnings
-        }),
-    )?;
+    print_json(&json!({
+        "status": "updated",
+        "id": updated.id,
+        "scope": updated.scope,
+        "version": updated.version,
+        "warnings": warnings
+    }))?;
     Ok(())
 }

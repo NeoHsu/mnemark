@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use anyhow::Result;
 use serde_json::Value;
 
@@ -34,25 +32,6 @@ pub fn memory_has_tag(tags: &str, wanted: &str) -> bool {
         .unwrap_or(false)
 }
 
-pub fn merge_tags(existing: &str, add: &str) -> Result<String> {
-    let mut set = HashSet::new();
-    for raw in [existing, add] {
-        let parsed: Value = serde_json::from_str(raw)
-            .map_err(|source| error::usage(format!("tags must be JSON arrays: {source}")))?;
-        let Value::Array(values) = parsed else {
-            return Err(error::usage("tags must be JSON arrays"));
-        };
-        for value in values {
-            if let Some(tag) = value.as_str() {
-                set.insert(tag.to_string());
-            }
-        }
-    }
-    let mut tags: Vec<_> = set.into_iter().collect();
-    tags.sort();
-    Ok(serde_json::to_string(&tags)?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,15 +54,5 @@ mod tests {
         assert!(!memory_has_tag(r#"["project:one"]"#, "project"));
         assert!(!memory_has_tag("invalid", "project:one"));
         assert!(validate_tags(r#"["valid",2]"#).is_err());
-    }
-
-    #[test]
-    fn merges_deduplicates_and_sorts_tags() {
-        assert_eq!(
-            merge_tags(r#"["z","a"]"#, r#"["b","a",3]"#).expect("merge tags"),
-            r#"["a","b","z"]"#
-        );
-        assert!(merge_tags("not-json", "[]").is_err());
-        assert!(merge_tags("{}", "[]").is_err());
     }
 }

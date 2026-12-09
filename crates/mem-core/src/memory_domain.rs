@@ -14,7 +14,16 @@ use crate::util::{
     confidence_for_source, now, sanitize_secret_field, slugify, source_priority,
     validate_memory_resource_limits, validate_tags,
 };
+use crate::vocabulary::{Confidence, MemoryType, Source};
 use crate::{error, workflow};
+
+mod lifecycle;
+
+pub use lifecycle::{
+    AmbiguityResolution, AmbiguitySettlement, AuditRepair, MemoryUpdate, Successor,
+    collect_retired_memories, hard_delete_memory, persist_ambiguity_resolution, persist_supersede,
+    persist_update, record_access, repair_audit_findings, soft_delete_memory,
+};
 
 pub const SAVE_REQUEST_SCHEMA_VERSION: u64 = 1;
 
@@ -66,6 +75,11 @@ impl SaveRequestV1 {
                 "unsupported save request schema {}; expected {}",
                 self.schema_version, SAVE_REQUEST_SCHEMA_VERSION
             )));
+        }
+        MemoryType::require(&self.memory_type)?;
+        Source::require(&self.source)?;
+        if let Some(confidence) = &self.confidence {
+            Confidence::require(confidence)?;
         }
         let scope = scope::resolve_write_scope(&self.scope)?;
         if self.source == "manual" && !self.user_confirmed {
@@ -433,6 +447,31 @@ mod tests {
         let error = request.validate_and_normalize().expect_err("must reject");
 
         assert!(error.to_string().contains("requires --user-confirmed"));
+    }
+
+    #[test]
+    fn unknown_type_source_or_confidence_is_a_usage_error() {
+        let mut bad_type = wire();
+        bad_type.memory_type = "note".to_string();
+        let mut bad_source = wire();
+        bad_source.source = "import".to_string();
+        let mut bad_confidence = wire();
+        bad_confidence.confidence = Some("certain".to_string());
+
+        for (request, message) in [
+            (bad_type, "invalid memory type 'note'"),
+            (bad_source, "invalid memory source 'import'"),
+            (bad_confidence, "invalid confidence 'certain'"),
+        ] {
+            let error = request.validate_and_normalize().expect_err("must reject");
+            assert!(error.to_string().starts_with(message), "{error}");
+            assert_eq!(
+                error
+                    .downcast_ref::<error::MnemarkError>()
+                    .map(|error| error.code()),
+                Some(error::ErrorCode::Usage)
+            );
+        }
     }
 
     #[test]

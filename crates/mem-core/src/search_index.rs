@@ -11,23 +11,24 @@ use tantivy::directory::{
     Directory, DirectoryLock, FileHandle, Lock, MmapDirectory, WatchCallback, WatchHandle, WritePtr,
 };
 use tantivy::query::{
-    AllQuery, BooleanQuery, BoostQuery, FuzzyTermQuery, Occur, Query, QueryParser, RangeQuery,
-    TermQuery,
+    AllQuery, BooleanQuery, BoostQuery, FuzzyTermQuery, Occur, PhraseQuery, Query, QueryParser,
+    RangeQuery, TermQuery,
 };
 use tantivy::schema::{
     FAST, Field, INDEXED, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing,
     TextOptions, Value as TantivyValue,
 };
+use tantivy::tokenizer::TextAnalyzer;
 use tantivy::{
     Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument, TantivyError, Term, doc,
 };
 
 use crate::atomic_file::atomic_write;
 use crate::error;
-use crate::index::{SearchFilters, SearchLifecycle};
 use crate::search_tokenizer;
 
-pub(crate) const INDEX_SCHEMA_VERSION: i64 = 5;
+// Version 6: the analyzer folds case, so `CLI` and `cli` are one term.
+pub(crate) const INDEX_SCHEMA_VERSION: i64 = 6;
 const INDEX_VERSION_MARKER: &str = ".mnemark-index-version";
 
 // Tantivy requires at least 15 MB. Interleaved 10k import measurements showed
@@ -77,10 +78,51 @@ impl std::fmt::Display for IndexCompatibilityError {
 
 impl std::error::Error for IndexCompatibilityError {}
 
+/// Which lifecycle states a search may return.
+#[derive(Debug, Clone, Copy, Default)]
+pub enum SearchLifecycle {
+    #[default]
+    Active,
+    IncludeSuperseded,
+    Expired,
+}
+
+/// Exact-match filters the index applies next to the text query.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SearchFilters<'a> {
+    pub memory_type: Option<&'a str>,
+    pub scopes: Option<&'a [&'a str]>,
+    pub tag: Option<&'a str>,
+    pub lifecycle: SearchLifecycle,
+}
+
 #[derive(Debug, Clone)]
 pub struct SearchHit {
     pub id: String,
+    /// BM25 score divided by the best score of this result set, in `0..=1`.
     pub score: f64,
+    /// BM25 score as the index returned it. It is comparable only between
+    /// hits of one query against one index.
+    pub raw_score: f64,
+}
+
+/// Splits text into the terms the index stores, for callers that compare
+/// text outside a search, such as duplicate detection.
+pub struct TermAnalyzer {
+    analyzer: TextAnalyzer,
+}
+
+impl TermAnalyzer {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
+            analyzer: search_tokenizer::analyzer()?,
+        })
+    }
+
+    /// Terms of `text` that carry a letter or digit, in document order.
+    pub fn terms(&mut self, text: &str) -> Vec<String> {
+        search_tokenizer::terms(&mut self.analyzer, text)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -110,7 +152,14 @@ pub(crate) struct IndexFields {
     expires_at: Field,
 }
 
-pub fn rebuild(index_path: &Path, memories: &[IndexedMemory]) -> Result<()> {
+/// One change to apply to the index.
+pub enum IndexChange {
+    Upsert(IndexedMemory),
+    Delete(String),
+}
+
+/// Replace the index with `memories` and record that it reflects `revision`.
+pub fn rebuild(index_path: &Path, memories: &[IndexedMemory], revision: &str) -> Result<()> {
     if validate_index_directory(index_path)? {
         fs::remove_dir_all(index_path)?;
     }
@@ -122,46 +171,49 @@ pub fn rebuild(index_path: &Path, memories: &[IndexedMemory]) -> Result<()> {
     for memory in memories {
         add_memory_doc(&mut writer, &fields, memory)?;
     }
-    writer.commit()?;
+    commit_at(&mut writer, revision)?;
     write_index_version(index_path)?;
     Ok(())
 }
 
-pub fn upsert(index_path: &Path, memory: &IndexedMemory) -> Result<()> {
-    let index = ensure_index(index_path)?;
-    let fields = fields_from_schema(index.schema())?;
-    let mut writer = index.writer(INDEX_WRITER_MEMORY_BUDGET_BYTES)?;
-    upsert_with_writer(&mut writer, &fields, memory)?;
-    writer.commit()?;
-    Ok(())
-}
-
-/// Upsert a single memory using a shared `IndexWriter`. The caller is
-/// responsible for calling `writer.commit()` when done.
-pub(crate) fn upsert_with_writer(
-    writer: &mut IndexWriter,
-    fields: &IndexFields,
-    memory: &IndexedMemory,
-) -> Result<()> {
-    writer.delete_term(Term::from_field_text(fields.id, &memory.id));
-    add_memory_doc(writer, fields, memory)?;
-    Ok(())
-}
-
-/// Upsert bounded batches with one shared `IndexWriter` and one commit.
-pub fn upsert_batches(
+/// Apply `changes` to an existing index in one commit that records `revision`.
+/// A crash or a failure before the commit leaves the previous revision, so
+/// the index then reads as stale rather than as current.
+pub fn apply_changes(
     index_path: &Path,
-    batches: impl IntoIterator<Item = Result<Vec<IndexedMemory>>>,
+    changes: impl IntoIterator<Item = Result<Vec<IndexChange>>>,
+    revision: &str,
 ) -> Result<()> {
-    let index = ensure_index(index_path)?;
+    let index = open_existing_index(index_path)?;
     let fields = fields_from_schema(index.schema())?;
     let mut writer = index.writer(INDEX_WRITER_MEMORY_BUDGET_BYTES)?;
-    for batch in batches {
-        for memory in batch? {
-            upsert_with_writer(&mut writer, &fields, &memory)?;
+    for batch in changes {
+        for change in batch? {
+            match change {
+                IndexChange::Upsert(memory) => {
+                    writer.delete_term(Term::from_field_text(fields.id, &memory.id));
+                    add_memory_doc(&mut writer, &fields, &memory)?;
+                }
+                IndexChange::Delete(id) => {
+                    writer.delete_term(Term::from_field_text(fields.id, &id));
+                }
+            }
         }
     }
-    writer.commit()?;
+    commit_at(&mut writer, revision)
+}
+
+/// The memories revision the index reflects, or `None` for an index whose
+/// commit records none (one built before revisions existed).
+pub fn indexed_revision(index_path: &Path) -> Result<Option<String>> {
+    let index = open_existing_index(index_path)?;
+    Ok(index.load_metas()?.payload)
+}
+
+fn commit_at(writer: &mut IndexWriter, revision: &str) -> Result<()> {
+    let mut commit = writer.prepare_commit()?;
+    commit.set_payload(revision);
+    commit.commit()?;
     Ok(())
 }
 
@@ -186,10 +238,15 @@ pub fn search_hits(
         None
     } else if fuzzy {
         build_fuzzy_query(&index, &query_text, &fields)?
-    } else {
+    } else if raw_query {
         let mut parser = QueryParser::for_index(&index, default_search_fields(&fields));
         apply_field_boosts(&mut parser, &fields);
-        Some(Box::new(parser.parse_query(&query_text)?))
+        let parsed = parser
+            .parse_query(&query_text)
+            .map_err(|source| error::usage(format!("invalid --raw-query syntax: {source}")))?;
+        Some(Box::new(parsed))
+    } else {
+        build_literal_query(&index, &query_text, &fields)?
     };
     let type_clause = filters.memory_type.map(|memory_type| {
         Box::new(TermQuery::new(
@@ -277,18 +334,11 @@ pub fn search_hits(
             hits.push(SearchHit {
                 id: value.to_string(),
                 score: f64::from(score / max_score),
+                raw_score: f64::from(score),
             });
         }
     }
     Ok(hits)
-}
-
-pub fn ensure(index_path: &Path) -> Result<()> {
-    ensure_index(index_path).map(|_| ())
-}
-
-pub fn validate_existing(index_path: &Path) -> Result<()> {
-    open_existing_index(index_path).map(|_| ())
 }
 
 pub(crate) fn is_compatibility_error(err: &anyhow::Error) -> bool {
@@ -300,7 +350,7 @@ fn build_schema() -> (Schema, IndexFields) {
     let id = builder.add_text_field("id", STRING | STORED);
     let text_options = TextOptions::default().set_indexing_options(
         TextFieldIndexing::default()
-            .set_tokenizer("multilingual")
+            .set_tokenizer(search_tokenizer::ANALYZER_NAME)
             .set_index_option(IndexRecordOption::WithFreqsAndPositions),
     );
     let name = builder.add_text_field("name", text_options.clone());
@@ -326,25 +376,6 @@ fn build_schema() -> (Schema, IndexFields) {
         expires_at,
     };
     (schema, fields)
-}
-
-fn ensure_index(path: &Path) -> Result<Index> {
-    validate_index_directory(path)?;
-    fs::create_dir_all(path)?;
-    let index = match Index::open_in_dir(path) {
-        Ok(index) => {
-            read_index_version(path)?;
-            index
-        }
-        Err(_) => {
-            let (schema, _) = build_schema();
-            let index = Index::create_in_dir(path, schema).context("create Tantivy index")?;
-            write_index_version(path)?;
-            index
-        }
-    };
-    register_tokenizers(&index)?;
-    Ok(index)
 }
 
 fn open_existing_index(path: &Path) -> Result<Index> {
@@ -468,6 +499,17 @@ fn read_only_index_error() -> io::Error {
 }
 
 fn validate_index_directory(path: &Path) -> Result<bool> {
+    // The index lives in a subdirectory of the derived-state directory; a
+    // symlink there would move both out of the store.
+    if let Some(parent) = path.parent()
+        && fs::symlink_metadata(parent)
+            .is_ok_and(|metadata| metadata.file_type().is_symlink() || !metadata.is_dir())
+    {
+        return Err(error::safety_violation(format!(
+            "refusing unsafe search index path: {}",
+            parent.display()
+        )));
+    }
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
             Err(error::safety_violation(format!(
@@ -569,6 +611,72 @@ fn apply_field_boosts(parser: &mut QueryParser, fields: &IndexFields) {
     }
 }
 
+/// Builds the query for ordinary, non-raw text without a query-syntax parser.
+///
+/// The text is data: words such as `AND`, `OR`, `NOT`, and `IN` are searched
+/// like any other word instead of being read as operators. The result keeps
+/// the shape the parser gave operator-free text. Each whitespace-separated
+/// word matches in any searchable field, a word the analyzer splits into
+/// several terms (an identifier, or Chinese text without spaces) matches as
+/// a phrase, and any word may match.
+fn build_literal_query(
+    index: &Index,
+    query_text: &str,
+    fields: &IndexFields,
+) -> Result<Option<Box<dyn Query>>> {
+    let mut analyzer = registered_analyzer(index)?;
+    let mut word_clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+    for word in query_text.split_whitespace() {
+        let mut positioned_terms: Vec<(usize, String)> = Vec::new();
+        let mut stream = analyzer.token_stream(word);
+        while stream.advance() {
+            let token = stream.token();
+            positioned_terms.push((token.position, token.text.clone()));
+        }
+        drop(stream);
+        if positioned_terms.is_empty() {
+            continue;
+        }
+        let field_clauses = boosted_search_fields(fields)
+            .into_iter()
+            .map(|(field, boost)| {
+                let query: Box<dyn Query> = match positioned_terms.as_slice() {
+                    [(_, text)] => Box::new(TermQuery::new(
+                        Term::from_field_text(field, text),
+                        IndexRecordOption::WithFreqs,
+                    )),
+                    terms => Box::new(PhraseQuery::new_with_offset(
+                        terms
+                            .iter()
+                            .map(|(position, text)| (*position, Term::from_field_text(field, text)))
+                            .collect(),
+                    )),
+                };
+                (
+                    Occur::Should,
+                    Box::new(BoostQuery::new(query, boost)) as Box<dyn Query>,
+                )
+            })
+            .collect::<Vec<_>>();
+        word_clauses.push((
+            Occur::Should,
+            Box::new(BooleanQuery::new(field_clauses)) as Box<dyn Query>,
+        ));
+    }
+    Ok(if word_clauses.is_empty() {
+        None
+    } else {
+        Some(Box::new(BooleanQuery::new(word_clauses)))
+    })
+}
+
+fn registered_analyzer(index: &Index) -> Result<TextAnalyzer> {
+    index
+        .tokenizers()
+        .get(search_tokenizer::ANALYZER_NAME)
+        .context("multilingual tokenizer is not registered")
+}
+
 fn build_fuzzy_query(
     index: &Index,
     query_text: &str,
@@ -577,10 +685,7 @@ fn build_fuzzy_query(
     // Fuzzy terms must be produced by the same analyzer that indexed the
     // document. Splitting on whitespace bypasses Lindera and turns an entire
     // Chinese phrase into one term that can never match the indexed tokens.
-    let mut analyzer = index
-        .tokenizers()
-        .get("multilingual")
-        .context("multilingual tokenizer is not registered")?;
+    let mut analyzer = registered_analyzer(index)?;
     let mut stream = analyzer.token_stream(query_text);
     let mut tokens = Vec::new();
     while stream.advance() {
@@ -667,4 +772,233 @@ fn literal_query_text(input: &str) -> String {
         }
     }
     output.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::{ErrorCode, MnemarkError};
+
+    fn memory(id: &str, content: &str) -> IndexedMemory {
+        IndexedMemory {
+            id: id.to_string(),
+            name: id.to_string(),
+            description: None,
+            content: Some(content.to_string()),
+            tags: "[]".to_string(),
+            exact_tags: Vec::new(),
+            scope: "global".to_string(),
+            r#type: "reference".to_string(),
+            valid: true,
+            expires_at: i64::MAX,
+        }
+    }
+
+    fn index_with(memories: &[IndexedMemory]) -> tempfile::TempDir {
+        let directory = tempfile::tempdir().expect("index directory");
+        rebuild(directory.path(), memories, "test-revision").expect("build index");
+        directory
+    }
+
+    fn search(index: &tempfile::TempDir, query: &str, fuzzy: bool, raw: bool) -> Vec<String> {
+        let mut ids = search_hits(
+            index.path(),
+            query,
+            fuzzy,
+            raw,
+            10,
+            SearchFilters::default(),
+        )
+        .unwrap_or_else(|error| panic!("search {query:?}: {error:#}"))
+        .into_iter()
+        .map(|hit| hit.id)
+        .collect::<Vec<_>>();
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn literal_queries_match_regardless_of_letter_case() {
+        let index = index_with(&[
+            memory("cli_note", "Use the GitHub CLI for Conventional Commits."),
+            memory("other_note", "Review the deployment checklist."),
+        ]);
+
+        for query in [
+            "cli",
+            "CLI",
+            "Cli",
+            "github",
+            "GITHUB",
+            "conventional commits",
+            "CONVENTIONAL",
+        ] {
+            assert_eq!(search(&index, query, false, false), ["cli_note"], "{query}");
+        }
+        assert_eq!(search(&index, "CHECKLIST", false, false), ["other_note"]);
+        assert_eq!(search(&index, "githb", true, false), ["cli_note"]);
+        assert_eq!(search(&index, "GITHB", true, false), ["cli_note"]);
+    }
+
+    #[test]
+    fn literal_queries_search_operator_words_as_text() {
+        let index = index_with(&[
+            memory("no_emoji", "Do NOT use emoji in release notes."),
+            memory("emoji_checklist", "Emoji AND release checklist."),
+            memory("status_values", "Valid states: IN PROGRESS OR done."),
+        ]);
+
+        assert_eq!(
+            search(&index, "do NOT use emoji", false, false),
+            ["emoji_checklist", "no_emoji"]
+        );
+        assert_eq!(
+            search(&index, "emoji AND release", false, false),
+            ["emoji_checklist", "no_emoji"]
+        );
+        // A leading or trailing operator word used to be a syntax error.
+        for query in [
+            "AND",
+            "OR",
+            "NOT",
+            "IN",
+            "emoji AND",
+            "NOT emoji",
+            "IN PROGRESS",
+            "a OR",
+        ] {
+            let _ = search(&index, query, false, false);
+        }
+        // `in` is an ordinary word of the first memory as well.
+        assert_eq!(
+            search(&index, "IN PROGRESS", false, false),
+            ["no_emoji", "status_values"]
+        );
+        assert_eq!(search(&index, "PROGRESS", false, false), ["status_values"]);
+        // `NOT emoji` is text, not an exclusion.
+        assert_eq!(
+            search(&index, "NOT emoji", false, false),
+            ["emoji_checklist", "no_emoji"]
+        );
+    }
+
+    #[test]
+    fn raw_queries_keep_operators_and_report_syntax_errors_as_usage() {
+        let index = index_with(&[
+            memory("no_emoji", "Do NOT use emoji in release notes."),
+            memory("emoji_checklist", "Emoji AND release checklist."),
+        ]);
+
+        assert_eq!(
+            search(&index, "emoji AND checklist", false, true),
+            ["emoji_checklist"]
+        );
+        assert_eq!(
+            search(&index, "emoji NOT checklist", false, true),
+            ["no_emoji"]
+        );
+        // Raw terms go through the same analyzer, so they fold case too.
+        assert_eq!(
+            search(&index, "content:CHECKLIST", false, true),
+            ["emoji_checklist"]
+        );
+
+        let error = search_hits(
+            index.path(),
+            "emoji AND",
+            false,
+            true,
+            10,
+            SearchFilters::default(),
+        )
+        .expect_err("dangling operator");
+        let classified = error
+            .downcast_ref::<MnemarkError>()
+            .expect("typed usage error");
+        assert_eq!(classified.code(), ErrorCode::Usage);
+        assert!(error.to_string().contains("invalid --raw-query syntax"));
+    }
+
+    #[test]
+    fn identifiers_match_as_phrases() {
+        let index = index_with(&[
+            memory("rust_tests_env", "Unset CC before cargo test."),
+            memory("scattered", "tests for the rust build env"),
+        ]);
+
+        assert_eq!(
+            search(&index, "rust_tests_env", false, false),
+            ["rust_tests_env"]
+        );
+        assert_eq!(
+            search(&index, "RUST_TESTS_ENV", false, false),
+            ["rust_tests_env"]
+        );
+        assert_eq!(
+            search(&index, "rust tests env", false, false),
+            ["rust_tests_env", "scattered"]
+        );
+    }
+
+    #[cfg(feature = "cjk")]
+    #[test]
+    fn unspaced_chinese_matches_as_a_phrase() {
+        let index = index_with(&[
+            memory("deploy_flow", "正式環境部署流程與回滾檢查清單"),
+            memory("reversed", "流程部署"),
+        ]);
+
+        assert_eq!(search(&index, "部署流程", false, false), ["deploy_flow"]);
+        assert_eq!(
+            search(&index, "部署 流程", false, false),
+            ["deploy_flow", "reversed"]
+        );
+    }
+
+    #[test]
+    fn hits_carry_normalized_and_raw_scores() {
+        let index = index_with(&[
+            memory("strong", "release release release checklist"),
+            memory(
+                "weak",
+                "a long note that mentions a release only once among other words",
+            ),
+        ]);
+
+        let hits = search_hits(
+            index.path(),
+            "release",
+            false,
+            false,
+            10,
+            SearchFilters::default(),
+        )
+        .expect("search");
+
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].id, "strong");
+        assert!((hits[0].score - 1.0).abs() < f64::EPSILON);
+        assert!(hits[1].score > 0.0 && hits[1].score < 1.0);
+        assert!(hits[0].raw_score > hits[1].raw_score);
+        assert!(hits[1].raw_score > 0.0);
+    }
+
+    #[test]
+    fn text_without_searchable_terms_applies_only_the_filters() {
+        let index = index_with(&[memory("note", "release checklist")]);
+
+        // No term survives, so no text clause is added; this never fails.
+        for query in ["!!! ??? ...", "   ", ""] {
+            assert_eq!(search(&index, query, false, false), ["note"], "{query:?}");
+        }
+    }
+
+    #[test]
+    fn term_analyzer_uses_the_index_analyzer() {
+        let mut analyzer = TermAnalyzer::new().expect("analyzer");
+        assert_eq!(
+            analyzer.terms("Trigger: Releasing v2. Action: TAG it."),
+            ["trigger", "releasing", "v", "2", "action", "tag", "it"]
+        );
+    }
 }

@@ -2,6 +2,228 @@
 
 All notable changes to mnemark are documented here.
 
+## [Unreleased — 0.12.0]
+
+### 0.12.0 — Breaking changes
+
+- The store schema is now v6, and this release rejects a schema v5 store
+  until it is migrated: run `mem migrate --dry-run`, then `mem migrate`. The
+  migration moves derived state out of `memory.db`. It drops the graph
+  projection tables `graph_nodes` and `graph_edges` and the `index_dirty`,
+  `graph_dirty`, `graph_schema_version`, and `graph_last_rebuilt_at`
+  metadata; drops the second unique index that `ambiguities`, `changelog`,
+  `workflow_runs`, and `graph_semantic_edge_revisions` kept on `uid`;
+  compacts `memory.db`; and rebuilds the search index. A bundle exported from
+  a schema v5 store must be migrated before import, while `mem merge` still
+  accepts a schema v5 database. Stores that sync through Git must all
+  upgrade, because 0.11 rejects the migrated `memory.db` that a pull brings.
+- Derived state now lives in `index/`: the search index in `index/search/`
+  and the graph projection in the SQLite file `index/graph.db`. Tools that
+  read `index/` directly, or the graph tables in `memory.db`, must follow.
+
+### 0.12.0 — Added
+
+- Added the global `--lock-timeout <SECONDS>` option and the
+  `MNEMARK_LOCK_TIMEOUT` environment variable: the longest a command waits
+  for a store lock that another process holds. The default is 30 seconds and
+  `0` fails at once.
+- Added the `busy` error classification with exit code 75 and
+  `retryable: true`, the first error that reports `retryable: true`. It is
+  returned when the store lock is still held after the timeout, with
+  `details.lock` and `details.waited_ms`; when another `mem sync` is running;
+  and when sync cannot checkpoint `memory.db` because another process is
+  using it. The command can be repeated as it is.
+- Added `mem show <name>...`, a read-only command that prints the complete
+  record of one or more memories by name or `id:<memory-id>`, as JSON or with
+  `--format text`. It does not update access counters.
+- Added `lexical_raw` and `term_coverage` to `mem query --explain-score`.
+  `lexical` is relative to the best returned row, which therefore always
+  scores `1.0`, even when it matches one query word out of five.
+  `term_coverage` is the share of the query's distinct terms that the memory
+  contains, reported for plain queries only; `lexical_raw` is the unnormalized
+  BM25 score.
+
+- Added `details.field` and `details.rules` to the `safety_violation` error
+  of a write that holds a secret-like value. `rules` lists the identifiers of
+  the detection rules that matched, such as `keyword_assignment` or
+  `github_token`, and the message names them too; the value is never returned.
+
+### 0.12.0 — Changed
+
+- `mem graph ingest` and `mem merge` now check semantic edges with one shared
+  set of field rules, so an edge gets the same answer from either. Merge used
+  to skip the relation allowlist, required evidence, and the `valid_until`,
+  `source_spans`, and endpoint checks, and to stop the whole merge for an
+  oversized field. It now leaves an invalid edge out, counts it in
+  `semantic_edges.rejected_invalid`, and lists it with the reason in
+  `semantic_edges.rejected_invalid_edges`. Ingest now rejects only the edge,
+  where it stopped the whole payload, when its tags, source spans, id, or
+  concept endpoint is malformed. A secret-like value still stops both unless
+  `--redact-secrets` is passed, and merge now also scans edge ids, endpoints,
+  relations, and confidence labels for one. A secret in source spans or tags
+  is reported with its field and rule ids, like any other field.
+- A merged semantic edge whose endpoint did not resolve now always waits for
+  review, also when the other store had accepted it as an `AMBIGUOUS` edge.
+- `mem contract --skill-version` now accepts a skill from an earlier patch of
+  the same minor release, not only the exact version: a `0.12.3` binary
+  accepts `0.12.0` through `0.12.3`. A patch upgrade of `mem` no longer stops
+  every session at the gate until `mem setup` runs on each platform, and
+  `mem doctor` reports a policy block or session hook that pins such a version
+  as `ok`. A later patch, another minor release, and pre-releases still have
+  to match exactly. The report adds
+  `skill_compatibility.accepted_skill_versions`.
+- `mem sync` no longer holds the store lock while Git contacts the remote. It
+  locks around the local checkpoint commit, releases the lock for `fetch`,
+  locks again to merge what it fetched, and pushes with the lock released.
+  Memories that other sessions save during the fetch are committed before the
+  merge. A second `mem sync` on the same store now fails with `busy` instead
+  of waiting for the first.
+- A command that needs the store lock now gives up after `--lock-timeout`
+  seconds with the `busy` error. It waited without limit before.
+- `--scope auto` now gives a repository on a host other than github.com the
+  scope `project:<host>/<path>`, for example
+  `project:gitlab.com/group/sub/repo`, whichever way it was cloned. The
+  transport, user, password, port, and `.git` suffix are not part of the
+  scope, and scopes may now have more than two parts. github.com repositories
+  keep `project:<owner>/<repo>`, including clones through `ssh.github.com`.
+  No stored scope changes: the scopes that 0.11.2 detected for other hosts
+  were rejected on every write. A memory saved by hand under a scope such as
+  `project:group/repo` is found with that explicit scope, as before.
+- A remote that names no hosted repository, such as a local path, now
+  resolves to `global`, like a checkout without an `origin`.
+- `mem prime` now keeps what an entry asks for when it has to shorten it.
+  Content that exceeds the width keeps the start of its Action: the text
+  before the Action label gets at most two fifths of the width, the Why is
+  dropped first, and the cut is marked with `…`. When every entry does not
+  fit at 160 characters, the lowest-priority entries lose their content and
+  are listed by name under `[not shown]`, instead of all entries shrinking to
+  80 characters and then disappearing. The protocol text then says to load
+  them with `mem show <name>`. Entries are shown in full when the budget
+  allows, where they were cut at 240 characters before. In JSON, each entry
+  carries `truncated` and a `not_shown` object reports the count and names.
+- Search now ignores letter case. The index analyzer lowercases every term, so
+  `mem query cli` finds a memory that says `CLI`, and `GITHUB` finds `GitHub`.
+  The index format changes to version 6: after upgrading, `mem query` reports
+  `compatibility` until the index is rebuilt, so run `mem reindex` once.
+  `mem save`, `mem prime --focus`, and `mem query --repair-index` rebuild it
+  on their own.
+- Plain query text is now searched literally. `AND`, `OR`, `NOT`, and `IN`
+  are ordinary words in `mem query`, `mem prime --focus`, `mem graph query`,
+  and the similarity check of `mem save`; they no longer act as operators or
+  end in a syntax error. `--raw-query` keeps the Tantivy query syntax, and a
+  malformed expression there is now a `usage` error with exit code 2 instead
+  of `command_failed`.
+- `mem save` detects a likely duplicate by shared wording instead of shared
+  characters. It ignores the `Trigger:` / `Action:` / `Why:` labels, compares
+  adjacent word pairs produced by the search analyzer, and holds a save back
+  at a similarity of `0.45`, reported as `threshold` in the `similar_found`
+  response. A text of fewer than eight word pairs must overlap as a whole;
+  being contained in a longer memory no longer counts. Candidates are looked
+  up in the target scope only, so memories of other scopes cannot hide a
+  duplicate.
+- Derived views compare revisions instead of trusting dirty flags. Triggers
+  in `memory.db` change `memories_revision` and `graph_revision` in the same
+  transaction as every write to memories, semantic edges, or workflow runs.
+  The search index records the revision it reflects; the graph projection
+  records the revision, a digest of `manifest.toml`, and its schema version.
+  A view that missed a change reads as stale: `mem query` refuses to answer
+  from a stale index unless `--repair-index` is passed, graph reads rebuild
+  the projection, and `mem doctor` and `mem graph stats` report it.
+  `query --touch` changes no revision, so recording access does not
+  invalidate the index.
+- Graph reads that refresh the projection no longer write `memory.db`, and
+  `mem graph rebuild` writes only `index/graph.db`. The projection no longer
+  travels through Git either: every rebuild used to rewrite its tables inside
+  the synced `memory.db`.
+- `mem prime` no longer ranks memories by `access_count`, and `mem audit`
+  no longer reports `stale_low_access`, `low_confidence_high_access`, or
+  `cleanup_candidates`. Since 0.6.0 only `query --touch` records an access,
+  so the counter stays at zero for almost every memory: these rules flagged
+  nearly the whole store, and the ranking sorted by noise. Over-budget
+  `curation_candidates` now list the lowest confidence first, then the
+  longest unchanged, and report `updated_at` instead of `access_count`. The
+  counter itself remains, for `query --touch` and `--sort access-count`.
+- `mem merge` now merges memories when the graph projection cannot be
+  refreshed first. The report then carries `graph_projection_unavailable`
+  with the reason, and a semantic edge whose endpoint the projection would
+  have resolved waits for review.
+- Errors that a caller fixes by changing the invocation now return `usage`
+  with exit code 2 instead of `command_failed` with exit code 1: out-of-range
+  `mem prime` options, an over-long `mem query` or `--limit`,
+  `--explain-score` without search text or JSON output, oversized ambiguity,
+  artifact, sync message, import, and semantic edge input, `bundle import
+  --replace` without `--force` or into a non-empty store, `mem context`
+  without an action, and `workflow record` on a memory that is not a
+  workflow. `update`, `supersede`, `delete`, and `workflow record` with
+  `--source manual` but no `--user-confirmed` now return `safety_violation`,
+  as `save` does; renaming or moving a memory onto an existing name returns
+  `conflict`; `mem migrate` on a schema newer than the binary returns
+  `compatibility`; and a missing merge database or artifact manifest returns
+  `not_found` with exit code 4. A merge database that is too large returns
+  `usage`, one with an unsupported schema `compatibility`, and one that fails
+  SQLite `quick_check` `integrity`.
+- `mem import` now rejects a record with an unknown type, source, or
+  confidence with a message that lists the accepted values. It reported only
+  `insert memory` before.
+- `mem query` without search text now sorts and limits in SQLite and reads
+  only the rows it prints, instead of loading every matching memory first.
+  Memories with the same timestamp come back in a fixed order.
+
+- Secret detection now judges the value after `password`, `secret`, `token`,
+  `api_key`, and similar keywords by its shape instead of rejecting whatever
+  follows. A reference (`${DB_PASSWORD}`, `$OPENAI_API_KEY`,
+  `os.environ[...]`, `settings.API_KEY`, a file path), a placeholder or an
+  absent value (`<token>`, `YOUR_API_KEY`, `null`, `********`), a quantity,
+  text in a non-Latin script, and a plain word that begins a sentence are no
+  longer secrets. A plain word still counts after `=`, inside quotes, or alone
+  on its line, so `password=hunter2` and a YAML `password: swordfish` are
+  rejected as before. Provider token formats must start at a word boundary,
+  and an `sk-` or `Bearer` token must look generated. Detection is otherwise
+  unchanged and writes still reject by default.
+
+### 0.12.0 — Fixed
+
+- Fixed `mem graph ingest --redact-secrets` writing the unredacted evidence of
+  a pending edge into its ambiguity record, where `mem ambiguity list` showed
+  it and the store kept it. The edge itself was redacted.
+- Fixed writes in every other session waiting for as long as a `mem sync`
+  took to reach its remote, with no limit and no error when the network hung.
+- Fixed `--scope auto` on hosts other than github.com: the detected scope was
+  the raw remote URL, such as `project:git@gitlab.com:group/repo`, which every
+  write rejected as invalid and which differed between SSH and HTTPS clones.
+- Fixed credentials in an HTTPS remote URL appearing in the scope that
+  `mem context --detect` prints and in the `mem prime` header.
+- Fixed `mem prime` cutting entries from the front, which left only the
+  Trigger of a Trigger / Action / Why memory once the store outgrew the
+  budget: an agent saw when each memory applied but not what to do.
+- Fixed `mem save` returning `similar_found` for unrelated memories that
+  share only the Trigger / Action / Why format. Saving the README example and
+  then the getting-started example was held back with a score of `0.81`.
+- Fixed writes being rejected as secret-like for ordinary text:
+  `token: approximately 8k`, `password=${DB_PASSWORD}`,
+  `API_KEY=$OPENAI_API_KEY`, `access_token: null`, `secret: 一律放 1Password`,
+  `Bearer authentication-with-refresh`, and words that contain `sk-`, such as
+  `task-runner-configuration` and `risk-assessment-checklist`.
+- Fixed a save without `--force` failing with `Syntax Error` when its content
+  held a dangling operator word, such as `IN PROGRESS`, `AND, OR, NOT`, or a
+  sentence that ends in `OR`.
+- Fixed a write that stopped between its SQLite commit and its search index
+  update, for example because the process was killed, leaving an index that
+  looked current but missed the write: queries silently left the memory out,
+  and the duplicate check of `mem save` let a copy through. Such an index now
+  reads as stale until it is rebuilt, and so does an index that missed a raw
+  SQL edit or a `git pull` of the store.
+- Fixed `mem sync` leaving the graph projection marked fresh after a pull
+  that changed only artifacts, so `graph explain`, `graph path`, and
+  `prime --focus` did not show the pulled artifacts until `mem graph rebuild`.
+- Fixed workflow content with deeply nested flow collections taking minutes
+  to parse while the store was locked: a 1 MiB nest of `{a: ` held `mem save`
+  for three minutes before it was refused, a merge parsed such a workflow
+  again, and one saved with `--no-validate-workflow` was parsed by every
+  `mem graph rebuild` and checklist. Workflow YAML or JSON that holds more
+  than 1,024 `[` or `{` characters is now refused with a `usage` error before
+  it is parsed.
+
 ## [0.11.2] - 2026-12-08
 
 ### 0.11.2 — Fixed

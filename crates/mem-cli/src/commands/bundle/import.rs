@@ -33,10 +33,14 @@ pub(super) fn cmd_bundle_inspect(args: BundleInspectArgs) -> Result<()> {
 
 pub(super) fn cmd_bundle_import(app: &App, args: BundleImportArgs) -> Result<()> {
     if args.replace && !args.force {
-        bail!("bundle import --replace requires --force");
+        return Err(mem_core::error::usage(
+            "bundle import --replace requires --force",
+        ));
     }
     if store_has_durable_files(app) && !args.merge && !args.replace {
-        bail!("active store is not empty; use --merge or --replace --force");
+        return Err(mem_core::error::usage(
+            "active store is not empty; use --merge or --replace --force",
+        ));
     }
 
     let temp = temp_bundle_dir("import")?;
@@ -102,8 +106,7 @@ fn import_bundle_clean(
     app.require_schema()?;
     app.harden_permissions()?;
     let conn = app.conn()?;
-    mem_core::graph::set_graph_dirty(&conn, true)?;
-    let index_result = memory_index::reindex_or_mark_stale(app, "bundle import");
+    let index_result = memory_index::refresh(&conn, &app.index_path).map(|_| ());
     if report_committed_index_failure {
         finish_committed_index_write(index_result, "bundle import", json!({"mode": "clean"}))?;
     } else {
@@ -136,9 +139,8 @@ fn import_bundle_merge(
     };
     let artifact_result = merge_artifacts(app, temp)?;
     let conn = app.conn()?;
-    mem_core::graph::set_graph_dirty(&conn, true)?;
     finish_committed_index_write(
-        memory_index::reindex_or_mark_stale(app, "bundle merge import"),
+        memory_index::refresh(&conn, &app.index_path),
         "bundle merge import",
         json!({"mode": "merge"}),
     )?;

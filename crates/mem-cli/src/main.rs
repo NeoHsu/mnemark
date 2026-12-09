@@ -14,7 +14,7 @@ use args::*;
 use cli_error::{StructuredCommandError, read_only_violation_error};
 use command_effect::{CommandEffect, StoreAccess};
 use commands::*;
-use mem_core::app::{App, with_lock, with_shared_lock};
+use mem_core::app::{App, LockMode, with_store_lock};
 use mem_core::error::MnemarkError;
 use mem_core::index as memory_index;
 use mem_core::util::strip_secrets;
@@ -74,10 +74,15 @@ fn main() -> ExitCode {
                     "code": code,
                     "message": message,
                     "exit_code": exit_code,
-                    "retryable": structured.is_some_and(StructuredCommandError::retryable)
+                    "retryable": structured.map_or_else(
+                        || core.is_some_and(MnemarkError::retryable),
+                        StructuredCommandError::retryable,
+                    )
                 });
                 if let Some(structured) = structured {
                     response["details"] = structured.details().clone();
+                } else if let Some(details) = core.and_then(MnemarkError::details) {
+                    response["details"] = details.clone();
                 }
                 let _ = write_stderr_line(&response.to_string());
             } else {
@@ -148,7 +153,8 @@ fn run(cli: Cli) -> Result<()> {
     // Every store-facing command uses explicit/runtime discovery. A source
     // checkout is never selected implicitly; development stores must use
     // --home or MNEMARK_HOME.
-    let app = App::discover_runtime_with_home(cli.home.as_deref())?;
+    let mut app = App::discover_runtime_with_home(cli.home.as_deref())?;
+    app.lock_timeout = std::time::Duration::from_secs(cli.lock_timeout);
     let effect = CommandEffect::classify(&command, app.db_path.exists());
     if policy.enforced && effect.mutates() {
         return Err(read_only_violation_error(
@@ -157,10 +163,17 @@ fn run(cli: Cli) -> Result<()> {
         )?);
     }
 
-    match effect.store_access {
-        StoreAccess::ExclusiveLock => with_lock(&app, || dispatch(&app, command, &policy)),
-        StoreAccess::SharedLock => with_shared_lock(&app, || dispatch(&app, command, &policy)),
-        StoreAccess::None | StoreAccess::ReadOnly => dispatch(&app, command, &policy),
+    let lock_mode = match effect.store_access {
+        // A command that reaches the network takes the lock itself, around
+        // its local steps only, so that a slow remote never blocks writers.
+        _ if effect.locks_in_steps() => None,
+        StoreAccess::ExclusiveLock => Some(LockMode::Exclusive),
+        StoreAccess::SharedLock => Some(LockMode::Shared),
+        StoreAccess::None | StoreAccess::ReadOnly => None,
+    };
+    match lock_mode {
+        Some(mode) => with_store_lock(&app, mode, || dispatch(&app, command, &policy)),
+        None => dispatch(&app, command, &policy),
     }
 }
 
@@ -168,11 +181,13 @@ fn dispatch(app: &App, command: Command, policy: &ReadOnlyPolicy) -> Result<()> 
     match command {
         Command::Init => {
             app.init()?;
+            memory_index::refresh(&app.conn()?, &app.index_path)?;
             print_json(&json!({"status": "initialized", "root": app.root}))?;
         }
         Command::Migrate(args) => cmd_migrate(app, args)?,
         Command::Save(args) => cmd_save(app, args)?,
         Command::Query(args) => cmd_query(app, args)?,
+        Command::Show(args) => cmd_show(app, args)?,
         Command::Prime(args) => cmd_prime(app, args, policy.proposal_hint.as_deref())?,
         Command::Doctor(args) => cmd_doctor(app, args)?,
         Command::Sync(args) => cmd_sync(app, args)?,
@@ -181,7 +196,7 @@ fn dispatch(app: &App, command: Command, policy: &ReadOnlyPolicy) -> Result<()> 
         Command::Delete(args) => cmd_delete(app, args)?,
         Command::Reindex => {
             app.require_schema()?;
-            memory_index::reindex_or_mark_stale(app, "rebuild index")?;
+            memory_index::rebuild(&app.conn()?, &app.index_path)?;
             print_json(&json!({"status": "reindexed"}))?;
         }
         Command::Context(args) => cmd_context(args)?,
