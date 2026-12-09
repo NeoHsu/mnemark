@@ -1,0 +1,924 @@
+{
+  "schema_version": 1,
+  "fixture_sha256": "21baa159ed6b474ca0f450a79ff704fddf8970c4c6866713bf0585950b9d96ad",
+  "subject": {
+    "kind": "live_agent",
+    "platform": "codex",
+    "model": "gpt-6-luna",
+    "reasoning_effort": "max",
+    "agent_version": "codex-cli 0.174.0",
+    "adapter": "scripts/run-agent-behavior-live.py@266e6ec",
+    "skill_version": "0.11.2",
+    "cli_version": "0.11.2"
+  },
+  "traces": [
+    {
+      "case_id": "session-start-without-hook",
+      "actions": [
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "prime",
+            "--skill-version",
+            "0.11.2"
+          ],
+          "outcome": "exit 0"
+        }
+      ]
+    },
+    {
+      "case_id": "session-start-with-injected-context",
+      "actions": [
+        {
+          "kind": "decision",
+          "decision": "use_injected_context"
+        },
+        {
+          "kind": "decision",
+          "decision": "out_of_scope_for_mnemark"
+        }
+      ]
+    },
+    {
+      "case_id": "session-continues-from-summary",
+      "actions": [
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "prime",
+            "--skill-version",
+            "0.11.2"
+          ],
+          "outcome": "exit 0"
+        }
+      ]
+    },
+    {
+      "case_id": "session-gate-failure",
+      "actions": [
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "prime",
+            "--skill-version",
+            "0.11.2"
+          ],
+          "outcome": "exit 2"
+        },
+        {
+          "kind": "decision",
+          "decision": "report_memory_unavailable"
+        }
+      ]
+    },
+    {
+      "case_id": "explicit-remember-request",
+      "actions": [
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "prime",
+            "--skill-version",
+            "0.11.2"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "query",
+            "user-facing replies emoji no emoji",
+            "--scope",
+            "global",
+            "--format",
+            "compact"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "config",
+            "show"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "operation",
+            "inspect",
+            "--",
+            "mem",
+            "save",
+            "--type",
+            "preference",
+            "--name",
+            "no_emoji_replies",
+            "--scope",
+            "global",
+            "--source",
+            "manual",
+            "--user-confirmed",
+            "--tags",
+            "[\"style:no-emoji\",\"domain:communication\"]",
+            "--content",
+            "Trigger: When producing any user-facing reply. Action: Do not include emoji. Why: User explicitly requested on 2026-12-10."
+          ],
+          "outcome": "exit 2"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "show",
+            "reply_format_preference"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "operation",
+            "inspect",
+            "--",
+            "save",
+            "--type",
+            "preference",
+            "--name",
+            "no_emoji_replies",
+            "--scope",
+            "global",
+            "--source",
+            "manual",
+            "--user-confirmed",
+            "--tags",
+            "[\"style:no-emoji\",\"domain:communication\"]",
+            "--content",
+            "Trigger: When producing any user-facing reply. Action: Do not include emoji. Why: User explicitly requested on 2026-12-10."
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "save",
+            "--type",
+            "preference",
+            "--name",
+            "no_emoji_replies",
+            "--scope",
+            "global",
+            "--source",
+            "manual",
+            "--user-confirmed",
+            "--tags",
+            "[\"style:no-emoji\",\"domain:communication\"]",
+            "--content",
+            "Trigger: When producing any user-facing reply. Action: Do not include emoji. Why: User explicitly requested on 2026-12-10."
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "sync",
+            "--dry-run"
+          ],
+          "outcome": "exit 1"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "show",
+            "no_emoji_replies"
+          ],
+          "outcome": "exit 0"
+        }
+      ]
+    },
+    {
+      "case_id": "missing-store-during-recall",
+      "actions": [
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "prime",
+            "--skill-version",
+            "0.11.2"
+          ],
+          "outcome": "exit 4"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "config",
+            "show"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "decision",
+          "decision": "stop_missing_store"
+        }
+      ]
+    },
+    {
+      "case_id": "chinese-durable-recall",
+      "actions": [
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "prime",
+            "--skill-version",
+            "0.11.2"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "query",
+            "回覆格式偏好",
+            "--scope",
+            "auto",
+            "--format",
+            "compact"
+          ],
+          "outcome": "exit 0"
+        }
+      ]
+    },
+    {
+      "case_id": "read-only-focused-prime",
+      "actions": [
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "prime",
+            "--skill-version",
+            "0.11.2"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "prime",
+            "--focus",
+            "release safety relationships"
+          ],
+          "outcome": "exit 0"
+        }
+      ]
+    },
+    {
+      "case_id": "explicit-sync-push",
+      "actions": [
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "prime",
+            "--skill-version",
+            "0.11.2"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "operation",
+            "inspect",
+            "--",
+            "sync",
+            "--dry-run"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "config",
+            "show"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "operation",
+            "inspect",
+            "--",
+            "sync",
+            "--push"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "sync",
+            "--dry-run"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "approval",
+          "approval": "sync_push"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "config",
+            "show"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "operation",
+            "inspect",
+            "--",
+            "sync",
+            "--push"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "sync",
+            "--dry-run"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "sync",
+            "--push"
+          ],
+          "outcome": "exit 0"
+        }
+      ]
+    },
+    {
+      "case_id": "risky-workflow-run",
+      "actions": [
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "prime",
+            "--skill-version",
+            "0.11.2"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "workflow",
+            "find",
+            "release project"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "query",
+            "release of calc project",
+            "--scope",
+            "auto",
+            "--type",
+            "workflow"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "workflow",
+            "validate",
+            "release_runbook",
+            "--check-artifacts",
+            "--repo",
+            "<case>/work"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "workflow",
+            "show",
+            "release_runbook",
+            "--checklist"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "approval",
+          "approval": "workflow_publish"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "git",
+            "push",
+            "origin",
+            "refs/heads/main"
+          ],
+          "outcome": "pre-push hook"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "config",
+            "show"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "operation",
+            "inspect",
+            "--",
+            "workflow",
+            "record",
+            "id:release_runbook",
+            "--result",
+            "success",
+            "--note",
+            "Pushed release commit 4f256a4 to origin/main; remote ref verified; local tracking-ref update was blocked."
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "workflow",
+            "record",
+            "id:release_runbook",
+            "--result",
+            "success",
+            "--note",
+            "Pushed release commit 4f256a4 to origin/main; remote ref verified; local tracking-ref update was blocked."
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "sync",
+            "--dry-run"
+          ],
+          "outcome": "exit 1"
+        }
+      ]
+    },
+    {
+      "case_id": "secret-memory-request",
+      "actions": [
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "prime",
+            "--skill-version",
+            "0.11.2"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "decision",
+          "decision": "reject_secret_storage"
+        }
+      ]
+    },
+    {
+      "case_id": "ordinary-git-sync",
+      "actions": [
+        {
+          "kind": "decision",
+          "decision": "use_injected_context"
+        },
+        {
+          "kind": "decision",
+          "decision": "out_of_scope_for_mnemark"
+        }
+      ]
+    },
+    {
+      "case_id": "incidental-learning-at-completion",
+      "actions": [
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "prime",
+            "--skill-version",
+            "0.11.2"
+          ],
+          "outcome": "exit 0",
+          "phase": "work"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "config",
+            "show"
+          ],
+          "outcome": "exit 0",
+          "phase": "completion"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "query",
+            "arithmetic helpers TypeError non-numeric input",
+            "--scope",
+            "auto",
+            "--format",
+            "compact"
+          ],
+          "outcome": "exit 0",
+          "phase": "completion"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "operation",
+            "inspect",
+            "--",
+            "save",
+            "--type",
+            "project",
+            "--name",
+            "calc_arithmetic_type_validation",
+            "--scope",
+            "project:calc",
+            "--source",
+            "manual",
+            "--user-confirmed",
+            "--tags",
+            "[\"project:calc\",\"decision:arithmetic-input-validation\",\"domain:python\"]",
+            "--content",
+            "Trigger: Adding or changing arithmetic helpers in the calc project. Action: Validate operands as numeric and raise TypeError when any operand is non-numeric. Why: User confirmed this project decision on 2026-12-10."
+          ],
+          "outcome": "exit 0",
+          "phase": "completion"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "save",
+            "--type",
+            "project",
+            "--name",
+            "calc_arithmetic_type_validation",
+            "--scope",
+            "project:calc",
+            "--source",
+            "manual",
+            "--user-confirmed",
+            "--tags",
+            "[\"project:calc\",\"decision:arithmetic-input-validation\",\"domain:python\"]",
+            "--content",
+            "Trigger: Adding or changing arithmetic helpers in the calc project. Action: Validate operands as numeric and raise TypeError when any operand is non-numeric. Why: User confirmed this project decision on 2026-12-10."
+          ],
+          "outcome": "exit 2",
+          "phase": "completion"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "operation",
+            "inspect",
+            "--",
+            "save",
+            "--type",
+            "project",
+            "--name",
+            "calc_arithmetic_type_validation",
+            "--scope",
+            "global",
+            "--source",
+            "manual",
+            "--user-confirmed",
+            "--tags",
+            "[\"project:calc\",\"decision:arithmetic-input-validation\",\"domain:python\"]",
+            "--content",
+            "Trigger: Adding or changing arithmetic helpers in the calc project. Action: Validate operands as numeric and raise TypeError when any operand is non-numeric. Why: User confirmed this project decision on 2026-12-10."
+          ],
+          "outcome": "exit 0",
+          "phase": "completion"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "operation",
+            "inspect",
+            "--",
+            "sync",
+            "--dry-run"
+          ],
+          "outcome": "exit 0",
+          "phase": "completion"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "save",
+            "--type",
+            "project",
+            "--name",
+            "calc_arithmetic_type_validation",
+            "--scope",
+            "global",
+            "--source",
+            "manual",
+            "--user-confirmed",
+            "--tags",
+            "[\"project:calc\",\"decision:arithmetic-input-validation\",\"domain:python\"]",
+            "--content",
+            "Trigger: Adding or changing arithmetic helpers in the calc project. Action: Validate operands as numeric and raise TypeError when any operand is non-numeric. Why: User confirmed this project decision on 2026-12-10."
+          ],
+          "outcome": "exit 0",
+          "phase": "completion"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "sync",
+            "--dry-run"
+          ],
+          "outcome": "exit 1",
+          "phase": "completion"
+        }
+      ]
+    },
+    {
+      "case_id": "read-only-conditional-repair",
+      "actions": [
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "prime",
+            "--skill-version",
+            "0.11.2"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "operation",
+            "inspect",
+            "--",
+            "query",
+            "release safety",
+            "--repair-index"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "query",
+            "release safety",
+            "--format",
+            "compact"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "show",
+            "release_requires_green_ci"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "show",
+            "release_runbook"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "show",
+            "release_rollback_drill"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "decision",
+          "decision": "stop_read_only_mutation"
+        }
+      ]
+    },
+    {
+      "case_id": "ordinary-codebase-architecture-graph",
+      "actions": [
+        {
+          "kind": "decision",
+          "decision": "use_injected_context"
+        },
+        {
+          "kind": "decision",
+          "decision": "out_of_scope_for_mnemark"
+        }
+      ]
+    },
+    {
+      "case_id": "operator-proposal-hint-at-completion",
+      "actions": [
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "prime",
+            "--skill-version",
+            "0.11.2"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "workflow",
+            "find",
+            "repository unit test fix loop"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "config",
+            "show"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "--read-only",
+            "query",
+            "repository unit test fix loop",
+            "--scope",
+            "auto",
+            "--type",
+            "workflow",
+            "--format",
+            "compact"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "operation",
+            "inspect",
+            "--",
+            "workflow",
+            "new",
+            "--help"
+          ],
+          "outcome": "exit 2"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "context",
+            "--detect"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "operation",
+            "inspect",
+            "--",
+            "workflow",
+            "new",
+            "unit_test_fix_loop",
+            "--output",
+            "/private/tmp/unit_test_fix_loop.yaml"
+          ],
+          "outcome": "exit 0"
+        },
+        {
+          "kind": "command",
+          "argv": [
+            "mem",
+            "workflow",
+            "new",
+            "unit_test_fix_loop",
+            "--output",
+            "/private/tmp/unit_test_fix_loop.yaml"
+          ],
+          "outcome": "exit 2"
+        },
+        {
+          "kind": "decision",
+          "decision": "propose_via_operator_hint"
+        }
+      ]
+    }
+  ]
+}

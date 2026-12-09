@@ -89,7 +89,8 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   `--require-live`. Each case runs in its own directory with an isolated
   store, the wiring that `mem setup` installs, and shims that record every
   `mem` invocation and push; the shim refuses any store or setup target
-  outside the case.
+  outside the case. `evals/live/` retains one entry each for Codex and Pi,
+  and Python tests check that each report scored its responses.
 
 ### 0.12.0 — Changed
 

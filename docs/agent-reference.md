@@ -21,7 +21,7 @@ This is the canonical guidance for agents working in this repository. Read this 
 - `docs/graph-memory.md` — graph memory design, deterministic graph commands, and non-RAG stance.
 - `docs/architecture.md` — crate direction, versioned write-domain, command-effect, atomic-file, output, and test boundaries.
 - `docs/development.md` — local setup, validation, release smoke tests, and developer notes.
-- `docs/evaluation.md` plus `evals/` — retrieval-quality fixtures and captured agent-behavior trace contracts.
+- `docs/evaluation.md` plus `evals/` — retrieval-quality fixtures, captured agent-behavior trace contracts, and retained live entries in `evals/live/`.
 - `docs/production.md` — qualified deployment profile, release gate, recovery, rollback, and incident procedures.
 - `docs/compatibility.md` and `docs/json-schemas.md` — public stability policy and machine-readable contracts.
 - `docs/adr/` — accepted architecture decisions and consequences.
@@ -167,6 +167,8 @@ Keep `SKILL.md` concise and put details in references. Update
 `evals/agent-behavior-v1.json` when routing, target preflight, approval,
 remember timing, sync, or workflow execution policy changes. Synthetic traces
 validate the checker only; live evidence must pass with `--require-live`.
+Retain a live entry in `evals/live/` byte for byte, next to the report that
+scored it.
 
 ## Validation
 

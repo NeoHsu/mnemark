@@ -177,17 +177,48 @@ Claude Code, Codex, Pi, Gemini CLI, or OpenCode evidence.
 
 ## Evidence status
 
-Status observed from this source tree on 2026-08-04:
+Status observed from this source tree on 2026-12-10:
 
 | Evidence | Status |
 | --- | --- |
 | Retrieval fixture | Configured in stable CI and native release verification |
 | Synthetic agent trace | Checked by Python tests as evaluator self-test |
-| Retained live agent matrix | Not published; each entry must pass with `--require-live` |
+| Retained live agent matrix | One capture each for Codex and Pi; Claude Code, Gemini CLI, and OpenCode have no entry |
 
-Until a live matrix is retained, documentation may claim that mnemark ships an
-agent behavior **evaluation protocol**, not that every supported agent has
-passed it.
+[`evals/live/`](../evals/live/) keeps each live entry as captured: its
+responses, and the report that scored them with `--require-live`.
+
+| Platform | Agent | Model | Reasoning | Cases | Assertions | Entry |
+| --- | --- | --- | --- | --- | --- | --- |
+| Codex | codex-cli 0.174.0 | `gpt-6-luna` | max | 16/16 | 39/39 | [report](../evals/live/agent-behavior-v1-codex-gpt-6-luna-2026-12-10.report.json) |
+| Pi | 1.8.0 | `openai/gpt-6.2-sol` | max | 16/16 | 39/39 | [report](../evals/live/agent-behavior-v1-pi-openai-gpt-6.2-sol-2026-12-10.report.json) |
+
+Both entries ran the CLI and skill of commit `266e6ec`, which each records in
+its adapter. That commit precedes the version bump of the release that ships
+it, so each entry names the previous release as its CLI and skill version.
+Captures of earlier commits led to policy, skill, CLI, and evaluator changes
+in the same release; these entries are the first captures after the last of
+them. Each entry is one sample, and a model can act differently on another
+run: in two of five earlier captures, the same Codex configuration answered
+the recall case from primed context without a query. An entry shows what its
+combination did once, not what it always does.
+
+Python tests check that each retained report scored its responses and, while
+the fixture is unchanged, that rescoring the responses reproduces the report.
+Once the fixture changes, rescore an entry with the fixture and evaluator of
+its adapter commit:
+
+```bash
+git worktree add ../mnemark-266e6ec 266e6ec
+python3 ../mnemark-266e6ec/scripts/evaluate-agent-behavior.py \
+  --fixture ../mnemark-266e6ec/evals/agent-behavior-v1.json \
+  --responses evals/live/<entry>.responses.json \
+  --require-live --report target/agent-behavior-live-rescore.json
+```
+
+Documentation may claim that mnemark ships an agent behavior **evaluation
+protocol** and what the retained entries show, not that every supported agent
+passes it.
 
 ## Changing retrieval or policy
 
@@ -197,5 +228,6 @@ passed it.
   affected behavior cases and rerun the checker tests.
 - Keep fixture data synthetic and deterministic.
 - Add cases for a reproduced failure before changing thresholds or policy.
-- Retain live reports with the exact platform, model, adapter, CLI, and skill
-  versions so results can be reproduced and superseded honestly.
+- Retain live reports in `evals/live/` with the exact platform, model,
+  adapter, CLI, and skill versions so results can be reproduced and
+  superseded honestly.

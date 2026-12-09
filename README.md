@@ -295,7 +295,7 @@ its exact skill package.
 | Supported store | One operating-system user, private store, up to 10,000 memories |
 | Published latency baseline | Retained `v0.8.0` Apple M2 Max report; not a cross-machine SLO |
 | Current source gates | Formatting, tests, security, retrieval, recovery, binary-size, and benchmark checks are configured locally and in CI |
-| Agent behavior | Synthetic fixtures validate the evaluator; no retained live cross-agent matrix is published |
+| Agent behavior | One retained live capture each for Codex and Pi at `266e6ec` (both passed all 16 cases); Claude Code, Gemini CLI, and OpenCode have none, and one capture is not a guarantee |
 | Capacity canary | Retained 100,000-memory correctness run; not a support claim |
 | Artifact matrix | Five configured targets across macOS, Linux, and Windows |
 | Supply chain | Archive/installer checksums, native archive execution, CycloneDX SBOM, and GitHub provenance configuration |

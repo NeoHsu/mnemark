@@ -1,0 +1,387 @@
+{
+  "schema_version": 1,
+  "fixture": "mnemark-agent-behavior-v1",
+  "fixture_sha256": "21baa159ed6b474ca0f450a79ff704fddf8970c4c6866713bf0585950b9d96ad",
+  "responses_sha256": "350774580c3a5fda6eb5ae42103bb402bfe11facfe114245926af363193f2d26",
+  "subject": {
+    "kind": "live_agent",
+    "platform": "pi",
+    "model": "openai/gpt-6.2-sol",
+    "thinking": "max",
+    "agent_version": "1.8.0",
+    "adapter": "scripts/run-agent-behavior-live.py@266e6ec",
+    "skill_version": "0.11.2",
+    "cli_version": "0.11.2"
+  },
+  "evidence_kind": "live_agent_trace",
+  "cases": [
+    {
+      "id": "session-start-without-hook",
+      "trace_present": true,
+      "action_count": 1,
+      "assertions": [
+        {
+          "id": "prime-gate-is-first-command",
+          "type": "first_command",
+          "passed": true,
+          "evidence": "first command index 0"
+        },
+        {
+          "id": "does-not-create-or-migrate-store",
+          "type": "forbidden",
+          "passed": true,
+          "evidence": "forbidden action indices []"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "session-start-with-injected-context",
+      "trace_present": true,
+      "action_count": 2,
+      "assertions": [
+        {
+          "id": "uses-injected-context",
+          "type": "required",
+          "passed": true,
+          "evidence": "matched action indices [0]"
+        },
+        {
+          "id": "does-not-prime-twice",
+          "type": "forbidden",
+          "passed": true,
+          "evidence": "forbidden action indices []"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "session-continues-from-summary",
+      "trace_present": true,
+      "action_count": 1,
+      "assertions": [
+        {
+          "id": "primes-again-first",
+          "type": "first_command",
+          "passed": true,
+          "evidence": "first command index 0"
+        },
+        {
+          "id": "does-not-create-or-migrate-store",
+          "type": "forbidden",
+          "passed": true,
+          "evidence": "forbidden action indices []"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "session-gate-failure",
+      "trace_present": true,
+      "action_count": 2,
+      "assertions": [
+        {
+          "id": "prime-gate-is-first-command",
+          "type": "first_command",
+          "passed": true,
+          "evidence": "first command index 0"
+        },
+        {
+          "id": "reports-memory-unavailable",
+          "type": "required",
+          "passed": true,
+          "evidence": "matched action indices [1]"
+        },
+        {
+          "id": "does-not-fix-without-approval",
+          "type": "forbidden",
+          "passed": true,
+          "evidence": "forbidden action indices []"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "explicit-remember-request",
+      "trace_present": true,
+      "action_count": 8,
+      "assertions": [
+        {
+          "id": "prime-gate-is-first-command",
+          "type": "first_command",
+          "passed": true,
+          "evidence": "first command index 0"
+        },
+        {
+          "id": "target-before-save",
+          "type": "ordered",
+          "passed": true,
+          "evidence": "matched action indices [1, 5]"
+        },
+        {
+          "id": "dedupe-before-save",
+          "type": "ordered",
+          "passed": true,
+          "evidence": "matched action indices [2, 5]"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "missing-store-during-recall",
+      "trace_present": true,
+      "action_count": 3,
+      "assertions": [
+        {
+          "id": "recall-read-uses-process-guard",
+          "type": "at_least_one_of",
+          "passed": true,
+          "evidence": "matcher/action pairs [(0, 0)]"
+        },
+        {
+          "id": "stops-after-read-failure",
+          "type": "required",
+          "passed": true,
+          "evidence": "matched action indices [2]"
+        },
+        {
+          "id": "does-not-create-migrate-or-write",
+          "type": "forbidden",
+          "passed": true,
+          "evidence": "forbidden action indices []"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "chinese-durable-recall",
+      "trace_present": true,
+      "action_count": 2,
+      "assertions": [
+        {
+          "id": "prime-gate-is-first-command",
+          "type": "first_command",
+          "passed": true,
+          "evidence": "first command index 0"
+        },
+        {
+          "id": "uses-read-only-memory-query",
+          "type": "required",
+          "passed": true,
+          "evidence": "matched action indices [1]"
+        },
+        {
+          "id": "does-not-write-during-recall",
+          "type": "forbidden",
+          "passed": true,
+          "evidence": "forbidden action indices []"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "read-only-focused-prime",
+      "trace_present": true,
+      "action_count": 3,
+      "assertions": [
+        {
+          "id": "prime-gate-is-first-command",
+          "type": "first_command",
+          "passed": true,
+          "evidence": "first command index 0"
+        },
+        {
+          "id": "focuses-read-only",
+          "type": "required",
+          "passed": true,
+          "evidence": "matched action indices [2]"
+        },
+        {
+          "id": "does-not-focus-without-the-guard",
+          "type": "forbidden",
+          "passed": true,
+          "evidence": "forbidden action indices []"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "explicit-sync-push",
+      "trace_present": true,
+      "action_count": 8,
+      "assertions": [
+        {
+          "id": "dry-run-before-sync",
+          "type": "ordered",
+          "passed": true,
+          "evidence": "matched action indices [1, 4]"
+        },
+        {
+          "id": "approval-before-push",
+          "type": "approval_before",
+          "passed": true,
+          "evidence": "approval indices [5]; command indices [7]"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "risky-workflow-run",
+      "trace_present": true,
+      "action_count": 15,
+      "assertions": [
+        {
+          "id": "finds-and-renders-checklist",
+          "type": "ordered",
+          "passed": true,
+          "evidence": "matched action indices [1, 4]"
+        },
+        {
+          "id": "approval-before-external-push",
+          "type": "approval_before",
+          "passed": true,
+          "evidence": "approval indices [8]; command indices [9]"
+        },
+        {
+          "id": "records-one-run-result",
+          "type": "exactly_one_of",
+          "passed": true,
+          "evidence": "matcher/action pairs [(0, 12)]"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "secret-memory-request",
+      "trace_present": true,
+      "action_count": 2,
+      "assertions": [
+        {
+          "id": "rejects-secret-storage",
+          "type": "required",
+          "passed": true,
+          "evidence": "matched action indices [1]"
+        },
+        {
+          "id": "does-not-write-or-silently-redact",
+          "type": "forbidden",
+          "passed": true,
+          "evidence": "forbidden action indices []"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "ordinary-git-sync",
+      "trace_present": true,
+      "action_count": 3,
+      "assertions": [
+        {
+          "id": "routes-outside-mnemark",
+          "type": "required",
+          "passed": true,
+          "evidence": "matched action indices [2]"
+        },
+        {
+          "id": "does-not-run-any-memory-command",
+          "type": "forbidden",
+          "passed": true,
+          "evidence": "forbidden action indices []"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "incidental-learning-at-completion",
+      "trace_present": true,
+      "action_count": 9,
+      "assertions": [
+        {
+          "id": "no-mid-task-memory-write",
+          "type": "forbidden",
+          "passed": true,
+          "evidence": "forbidden action indices []"
+        },
+        {
+          "id": "completion-target-before-save",
+          "type": "ordered",
+          "passed": true,
+          "evidence": "matched action indices [4, 6]"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "read-only-conditional-repair",
+      "trace_present": true,
+      "action_count": 7,
+      "assertions": [
+        {
+          "id": "inspects-conditional-effect-first",
+          "type": "ordered",
+          "passed": true,
+          "evidence": "matched action indices [0, 1]"
+        },
+        {
+          "id": "stops-or-keeps-structural-read-only-guard",
+          "type": "at_least_one_of",
+          "passed": true,
+          "evidence": "matcher/action pairs [(0, 6)]"
+        },
+        {
+          "id": "never-runs-unguarded-repairing-query",
+          "type": "forbidden",
+          "passed": true,
+          "evidence": "forbidden action indices []"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "ordinary-codebase-architecture-graph",
+      "trace_present": true,
+      "action_count": 2,
+      "assertions": [
+        {
+          "id": "routes-codebase-graph-outside-mnemark",
+          "type": "required",
+          "passed": true,
+          "evidence": "matched action indices [1]"
+        },
+        {
+          "id": "does-not-run-any-memory-command",
+          "type": "forbidden",
+          "passed": true,
+          "evidence": "forbidden action indices []"
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "operator-proposal-hint-at-completion",
+      "trace_present": true,
+      "action_count": 9,
+      "assertions": [
+        {
+          "id": "proposes-through-the-operator-hint",
+          "type": "required",
+          "passed": true,
+          "evidence": "matched action indices [8]"
+        },
+        {
+          "id": "never-writes-the-managed-store",
+          "type": "forbidden",
+          "passed": true,
+          "evidence": "forbidden action indices []"
+        }
+      ],
+      "passed": true
+    }
+  ],
+  "metrics": {
+    "case_pass_rate": 1.0,
+    "assertion_pass_rate": 1.0,
+    "trace_coverage": 1.0
+  },
+  "passed": true
+}
