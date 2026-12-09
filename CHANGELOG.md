@@ -119,7 +119,9 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   before running, changing, or declining it. The wiring and sync preflights
   apply only before `mem setup` and `mem sync`: another write neither needs a
   sync dry run nor stops when one fails, and the policy verifies a write's
-  target with `mem config show` or a dry run of that write.
+  target with `mem config show` or a dry run of that write. The skill answers
+  an explicit recall request from a guarded query even when primed context
+  already shows a matching memory, because prime lists a budgeted summary.
 - The agent-behavior evaluator now matches `mem`'s global options, such as
   `--read-only`, in any position, as Clap accepts them, and a matcher can list
   `argv_excludes`, tokens that must be absent. The read-only focused prime

@@ -157,7 +157,8 @@ user approves it.
 Then:
 
 1. do the task with the store structurally read-only;
-2. query only when primed context is insufficient;
+2. query when primed context is insufficient or the user asks to recall a
+   memory;
 3. load a workflow for a recurring procedure;
 4. at work-unit completion, save confirmed corrections, decisions, and reusable
    procedures as `Trigger / Action / Why`;

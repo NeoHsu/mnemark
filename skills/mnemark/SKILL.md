@@ -177,7 +177,10 @@ secrets, transient chat filler, or facts with no future utility.
 
 ## Recall and Query
 
-Use a guarded ordinary query for targeted recall:
+Use a guarded ordinary query for targeted recall. Answer an explicit recall
+request from that query, even when primed context already shows a matching
+memory: prime lists a budgeted summary, and the query searches every current
+record:
 
 ```bash
 mem --read-only query "<task keywords>" --scope auto --format compact
