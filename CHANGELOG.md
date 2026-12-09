@@ -97,8 +97,11 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   run one command, `mem --read-only prime --skill-version <version>`, before
   its first reply in a session and again when the conversation continues from
   a summary, unless the session hook already injected the context. When prime
-  fails, the agent shows the user why, continues without memory, and runs a
-  fix only after the user approves it. The v6 line gated the first `mem` call
+  fails, the agent quotes the error to the user once, in its next reply even
+  when the task does not involve memory, continues without memory, and runs a
+  fix only after the user approves it. Its sync line passes `--push` only
+  after the user sees the dry-run result and approves the push, even if they
+  asked for it. The v6 line gated the first `mem` call
   instead, so a session that never called `mem` never primed, and nothing
   primed again after a summary. `mem setup <platform>` replaces a v6 block of
   any release with v7, and `mem doctor` reports a v6 block as due for that
@@ -110,7 +113,8 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   user approves it. The agent-behavior evals expect that command first, from
   first prompts that do not mention memory, and add a session that continues
   from a summary and one whose gate fails. `scripts/check-skill-version.py`
-  now looks for that gate in the skill.
+  now looks for that gate in the skill. The skill's sync preflight asks for
+  the same approval of a push as the policy.
 - `mem graph ingest` and `mem merge` now check semantic edges with one shared
   set of field rules, so an edge gets the same answer from either. Merge used
   to skip the relation allowlist, required evidence, and the `valid_until`,

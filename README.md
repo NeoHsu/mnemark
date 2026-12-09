@@ -162,7 +162,7 @@ Then:
 4. at work-unit completion, save confirmed corrections, decisions, and reusable
    procedures as `Trigger / Action / Why`;
 5. preview synchronization with `mem sync --dry-run`;
-6. never pass `--push` without explicit approval.
+6. pass `--push` only after the user approves the dry-run result.
 
 The exact agent policy, target checks, conditional-effect rules, and mutation
 boundaries live in the bundled skill and are installed from the same release as

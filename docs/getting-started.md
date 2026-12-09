@@ -158,7 +158,8 @@ mem sync
 ```
 
 A normal sync creates a local checkpoint and fetches only when a remote exists.
-Pass `--push` only after explicit approval.
+Pass `--push` only after reviewing the dry-run result. An agent asks for your
+approval of that result first, even when you asked for the push.
 
 ## Manual skill installation
 

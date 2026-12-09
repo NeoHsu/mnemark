@@ -351,8 +351,8 @@ mem sync
 Normal sync may create a local checkpoint and perform remote fetch/merge when a
 remote exists. The checkpoint is committed before the network step, which runs
 without the store lock; a concurrent second sync returns `busy`. It does not
-push by default. Pass `--push` only after explicit
-approval:
+push by default. Pass `--push` only after the user sees the dry-run result
+and approves the push, even if they asked for it:
 
 ```bash
 mem sync --dry-run

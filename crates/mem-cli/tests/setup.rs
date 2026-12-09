@@ -541,7 +541,7 @@ fn setup_updates_policy_and_hook_that_pin_another_release() {
     let policy = fs::read_to_string(&policy_path).expect("policy");
     assert!(policy.contains(&current));
     assert!(!policy.contains(previous));
-    assert!(policy.ends_with("explicit approval.\n\n# graphify\nuser content\n"));
+    assert!(policy.ends_with("even if they asked for it.\n\n# graphify\nuser content\n"));
     let settings: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&settings_path).expect("settings"))
             .expect("settings json");
@@ -784,7 +784,7 @@ fn setup_and_doctor_move_a_v6_policy_of_any_release_to_v7() {
         assert!(content.contains("<!-- mnemark-policy v7 -->"), "{content}");
         assert!(!content.contains("<!-- mnemark-policy v6 -->"), "{content}");
         assert!(!content.contains("mem contract"), "{content}");
-        assert!(content.ends_with("explicit approval.\n\n# Keep\n\nuser content\n"));
+        assert!(content.ends_with("even if they asked for it.\n\n# Keep\n\nuser content\n"));
 
         fs::remove_dir_all(base).ok();
     }

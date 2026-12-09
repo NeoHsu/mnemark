@@ -23,9 +23,10 @@ mem --read-only prime --skill-version 0.11.2
 ```
 
 Its output is the session's memory context. On failure it prints no context,
-and its error names the cause and the fix. Show the user that message once,
-continue work that does not depend on memory, and run a fix only after the
-user approves it:
+and its error names the cause and the fix. Quote that message to the user
+once, in your next reply, even when the task does not involve memory. Continue
+work that does not depend on memory, and run a fix only after the user
+approves it:
 
 - skill older than `mem`: run `mem setup <platform>` after its dry run and the
   user's approval, then rerun the gate in a new session;
@@ -95,7 +96,8 @@ rebuildable indexes, graph projections, agent wiring, or an output file:
    first; config output does not verify policy, skill, or hook paths.
 3. **Sync preflight:** run `mem sync --dry-run` first. Normal sync may create a
    local checkpoint and fetch/merge when a remote exists, but never pushes by
-   default. Pass `--push` only after explicit approval.
+   default. Pass `--push` only after the user sees the dry-run result and
+   approves the push, even if they asked for it.
 4. **File-output preflight:** verify the destination before `workflow new`,
    `bundle export`, or another output-file command; do not overwrite an
    unrelated file merely to finish.
