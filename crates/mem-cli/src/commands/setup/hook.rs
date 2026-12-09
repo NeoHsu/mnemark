@@ -166,11 +166,12 @@ mod tests {
     fn recognizes_the_managed_hook_of_any_release() {
         assert_eq!(HOOK_COMMAND.matches(RELEASE_VERSION).count(), 1);
         assert_eq!(managed_hook_version(HOOK_COMMAND), Some(RELEASE_VERSION));
-        let previous = HOOK_COMMAND.replace(RELEASE_VERSION, "0.12.0");
-        assert_eq!(managed_hook_version(&previous), Some("0.12.0"));
+        // Versions older than this release, which never stop the version bump.
+        let previous = HOOK_COMMAND.replace(RELEASE_VERSION, "0.10.1");
+        assert_eq!(managed_hook_version(&previous), Some("0.10.1"));
         let (head, tail) = STDERR_GATE_HOOK;
-        let stderr_gate = format!("{head}0.11.2{tail}");
-        assert_eq!(managed_hook_version(&stderr_gate), Some("0.11.2"));
+        let stderr_gate = format!("{head}0.11.1{tail}");
+        assert_eq!(managed_hook_version(&stderr_gate), Some("0.11.1"));
         for command in [
             format!("{previous}; echo primed"),
             format!("{stderr_gate}; echo primed"),

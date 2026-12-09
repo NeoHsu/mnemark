@@ -2,12 +2,12 @@
 //!
 //! The v6 policy block and the Claude Code hook command each embed the version
 //! of the release that installed them. Every release since 0.10.0 writes the
-//! same policy text around that version, and the same hook text apart from
-//! one change in 0.12.0, whose earlier form `hook.rs` still recognizes. Setup
-//! and doctor match the text around the version, so `mem setup` can replace
-//! what an earlier release installed. Changing that surrounding text needs a
-//! new policy marker or hook command with its own upgrade path, as the older
-//! policy versions and that hook form have.
+//! same policy text around that version. The hook text changed once after
+//! 0.11.x, and `hook.rs` still recognizes the form that 0.10.0 through 0.11.x
+//! wrote. Setup and doctor match the text around the version, so `mem setup`
+//! can replace what an earlier release installed. Changing that surrounding
+//! text needs a new policy marker or hook command with its own upgrade path,
+//! as the older policy versions and that hook form have.
 
 pub(crate) const RELEASE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -87,7 +87,7 @@ mod tests {
 
     #[test]
     fn reads_the_numeric_core_of_a_version() {
-        assert_eq!(version_core("0.11.2"), Some([0, 11, 2]));
+        assert_eq!(version_core("0.10.1"), Some([0, 10, 1]));
         assert_eq!(version_core("1.2.3-rc.1+build.5"), Some([1, 2, 3]));
         for malformed in ["", "1.2", "1.2.3.4", "v1.2.3", "1..3", "1.2.x", "1.2.+3"] {
             assert_eq!(version_core(malformed), None, "{malformed}");

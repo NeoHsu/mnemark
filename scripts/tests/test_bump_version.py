@@ -171,5 +171,32 @@ class BumpVersionTests(unittest.TestCase):
         self.assertEqual(self.snapshot(), before)
 
 
+class RepositoryBumpTests(unittest.TestCase):
+    def test_this_repository_can_prepare_its_next_minor_release(self) -> None:
+        """A tracked file that names the current version outside the pins,
+        such as a test literal, stops release preparation. This finds it in
+        the change that adds it rather than when the release is prepared."""
+        if not (ROOT / ".git").exists():
+            self.skipTest("the bump lists tracked files with git")
+        current = BUMP.workspace_version(BUMP.Edits(ROOT))
+        major, minor, _patch = BUMP.version_parts(current)
+
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "--repo",
+                str(ROOT),
+                f"{major}.{minor + 1}.0",
+                "--dry-run",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

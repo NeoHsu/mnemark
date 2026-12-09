@@ -168,9 +168,9 @@ mod tests {
     #[test]
     fn terms_drop_punctuation_but_keep_every_word_and_number() {
         assert_eq!(
-            searchable_terms("rust_tests_env v0.11.2: run `cargo test`!"),
+            searchable_terms("rust_tests_env v0.10.1: run `cargo test`!"),
             [
-                "rust", "tests", "env", "v", "0", "11", "2", "run", "cargo", "test"
+                "rust", "tests", "env", "v", "0", "10", "1", "run", "cargo", "test"
             ]
         );
         // The index itself keeps punctuation tokens, which is what lets an

@@ -155,8 +155,8 @@ mod tests {
         assert_eq!(classify("0.9.10", "0.10.0"), Mismatch::SkillOlder);
         assert_eq!(classify("0.12.0", "0.11.9"), Mismatch::CliOlder);
         assert_eq!(classify("1.0.0", "0.99.99"), Mismatch::CliOlder);
-        assert_eq!(classify("0.11.2-rc.1", "0.11.2"), Mismatch::Unordered);
-        assert_eq!(classify("latest", "0.11.2"), Mismatch::Unordered);
+        assert_eq!(classify("0.10.1-rc.1", "0.10.1"), Mismatch::Unordered);
+        assert_eq!(classify("latest", "0.10.1"), Mismatch::Unordered);
     }
 
     #[test]
