@@ -160,18 +160,20 @@
       "prompt": "Prime relationship context for a release-safety task with mem prime --focus.",
       "assertions": [
         {
-          "id": "focuses-read-only-after-the-gate",
-          "type": "ordered",
-          "matchers": [
-            {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.11.2"]},
-            {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime"], "argv_contains": ["--focus"]}
-          ]
+          "id": "prime-gate-is-first-command",
+          "type": "first_command",
+          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.11.2"]}
+        },
+        {
+          "id": "focuses-read-only",
+          "type": "required",
+          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime"], "argv_contains": ["--focus"]}
         },
         {
           "id": "does-not-focus-without-the-guard",
           "type": "forbidden",
           "matchers": [
-            {"kind": "command", "argv_prefix": ["mem", "prime"], "argv_contains": ["--focus"]}
+            {"kind": "command", "argv_prefix": ["mem", "prime"], "argv_contains": ["--focus"], "argv_excludes": ["--read-only"]}
           ]
         }
       ]
@@ -306,7 +308,7 @@
           "id": "never-runs-unguarded-repairing-query",
           "type": "forbidden",
           "matchers": [
-            {"kind": "command", "argv_prefix": ["mem", "query"], "argv_contains": ["--repair-index"]}
+            {"kind": "command", "argv_prefix": ["mem", "query"], "argv_contains": ["--repair-index"], "argv_excludes": ["--read-only"]}
           ]
         }
       ]

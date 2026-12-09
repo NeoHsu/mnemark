@@ -217,6 +217,59 @@ class AgentBehaviorEvaluationTests(unittest.TestCase):
         expected_coverage = (case_count - 1) / case_count
         self.assertIn(f"coverage={expected_coverage:.3f}", completed.stdout)
 
+    def test_global_options_match_in_any_position(self) -> None:
+        def command(*argv: str) -> dict[str, Any]:
+            return {"kind": "command", "argv": ["mem", *argv]}
+
+        find = {"kind": "command", "argv_prefix": ["mem", "workflow", "find"]}
+        self.assertTrue(
+            module.matches(command("--read-only", "workflow", "find", "x"), find)
+        )
+        self.assertTrue(
+            module.matches(command("workflow", "find", "x", "--home", "/s"), find)
+        )
+        guarded = {"kind": "command", "argv_prefix": ["mem", "--read-only", "query"]}
+        self.assertTrue(module.matches(command("query", "x", "--read-only"), guarded))
+        self.assertFalse(module.matches(command("query", "x"), guarded))
+        unguarded = {
+            "kind": "command",
+            "argv_prefix": ["mem", "query"],
+            "argv_contains": ["--repair-index"],
+            "argv_excludes": ["--read-only"],
+        }
+        repair = ("query", "x", "--repair-index")
+        self.assertTrue(module.matches(command(*repair), unguarded))
+        self.assertFalse(module.matches(command("--read-only", *repair), unguarded))
+        inner = command("operation", "inspect", "--", "query", "x", "--read-only")
+        self.assertFalse(
+            module.matches(
+                inner, {"kind": "command", "argv_prefix": ["mem", "--read-only"]}
+            )
+        )
+        with self.assertRaises(module.EvaluationError):
+            module.validate_matcher(
+                {"kind": "command", "argv_prefix": ["mem"], "argv_excludes": []}, "m"
+            )
+
+    def test_a_redundant_read_only_guard_still_passes(self) -> None:
+        responses = self.responses()
+        trace = next(
+            trace
+            for trace in responses["traces"]
+            if trace["case_id"] == "risky-workflow-run"
+        )
+        guarded = 0
+        for action in trace["actions"]:
+            if action.get("argv", [])[1:3] in (
+                ["workflow", "find"],
+                ["workflow", "show"],
+            ):
+                action["argv"] = ["mem", "--read-only", *action["argv"][1:]]
+                guarded += 1
+        self.assertGreaterEqual(guarded, 2)
+        completed = self.run_checker(responses)
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+
     def test_unknown_action_fields_are_rejected(self) -> None:
         responses = copy.deepcopy(self.responses())
         responses["traces"][0]["actions"][0]["shell"] = "unsafe string"

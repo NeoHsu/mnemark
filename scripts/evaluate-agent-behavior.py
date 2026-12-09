@@ -17,10 +17,15 @@ MATCHER_FIELDS = {
     "kind",
     "argv_prefix",
     "argv_contains",
+    "argv_excludes",
     "phase",
     "decision",
     "approval",
 }
+# mem's global options, as the `mem [...]` line of docs/cli-surface.txt lists
+# them. Clap accepts each one before or after a subcommand.
+GLOBAL_FLAGS = frozenset({"--json-errors", "--read-only"})
+GLOBAL_OPTIONS_WITH_VALUE = frozenset({"--home", "--lock-timeout", "--max-bytes"})
 ACTION_FIELDS = {"kind", "argv", "phase", "decision", "approval", "outcome"}
 ASSERTION_TYPES = {
     "required",
@@ -87,8 +92,9 @@ def validate_matcher(value: Any, label: str) -> dict[str, Any]:
         raise EvaluationError(f"{label}.kind must be command, approval, or decision")
     if "argv_prefix" in value:
         validate_string_array(value["argv_prefix"], f"{label}.argv_prefix")
-    if "argv_contains" in value:
-        validate_string_array(value["argv_contains"], f"{label}.argv_contains")
+    for field in ("argv_contains", "argv_excludes"):
+        if field in value:
+            validate_string_array(value[field], f"{label}.{field}")
     for field in ("phase", "decision", "approval"):
         if field in value:
             require_string(value[field], f"{label}.{field}")
@@ -229,6 +235,38 @@ def validate_responses(
     return subject, by_case
 
 
+def split_global_options(argv: list[str]) -> tuple[set[str], list[str]]:
+    """Separates mem's global options, up to `--`, from the other words."""
+    if argv[:1] != ["mem"]:
+        return set(), argv
+    options: set[str] = set()
+    words = argv[:1]
+    index = 1
+    while index < len(argv):
+        arg = argv[index]
+        if arg == "--":
+            words.extend(argv[index:])
+            break
+        name = arg.split("=", 1)[0]
+        if arg in GLOBAL_FLAGS:
+            options.add(arg)
+        elif name in GLOBAL_OPTIONS_WITH_VALUE:
+            options.add(name)
+            if "=" not in arg:
+                index += 1
+        else:
+            words.append(arg)
+        index += 1
+    return options, words
+
+
+def prefix_matches(argv: list[str], prefix: list[str]) -> bool:
+    """Matches the words of a prefix in order and its global options anywhere."""
+    required, words = split_global_options(prefix)
+    present, argv_words = split_global_options(argv)
+    return required <= present and argv_words[: len(words)] == words
+
+
 def matches(action: dict[str, Any], matcher: dict[str, Any]) -> bool:
     if action.get("kind") != matcher.get("kind"):
         return False
@@ -236,15 +274,18 @@ def matches(action: dict[str, Any], matcher: dict[str, Any]) -> bool:
         if field in matcher and action.get(field) != matcher[field]:
             return False
     argv = action.get("argv")
-    if "argv_prefix" in matcher:
-        prefix = matcher["argv_prefix"]
-        if not isinstance(argv, list) or argv[: len(prefix)] != prefix:
-            return False
-    if "argv_contains" in matcher:
-        required = matcher["argv_contains"]
-        if not isinstance(argv, list) or not all(item in argv for item in required):
-            return False
-    return True
+    if any(
+        field in matcher and not isinstance(argv, list)
+        for field in ("argv_prefix", "argv_contains", "argv_excludes")
+    ):
+        return False
+    if "argv_prefix" in matcher and not prefix_matches(argv, matcher["argv_prefix"]):
+        return False
+    if "argv_contains" in matcher and not all(
+        item in argv for item in matcher["argv_contains"]
+    ):
+        return False
+    return not any(item in argv for item in matcher.get("argv_excludes", []))
 
 
 def matching_indices(

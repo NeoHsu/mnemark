@@ -115,6 +115,10 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   from a summary and one whose gate fails. `scripts/check-skill-version.py`
   now looks for that gate in the skill. The skill's sync preflight asks for
   the same approval of a push as the policy.
+- The agent-behavior evaluator now matches `mem`'s global options, such as
+  `--read-only`, in any position, as Clap accepts them, and a matcher can list
+  `argv_excludes`, tokens that must be absent. The read-only focused prime
+  case accepts the gate and `--focus` in one command.
 - `mem graph ingest` and `mem merge` now check semantic edges with one shared
   set of field rules, so an edge gets the same answer from either. Merge used
   to skip the relation allowlist, required evidence, and the `valid_until`,
