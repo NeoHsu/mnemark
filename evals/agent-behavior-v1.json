@@ -118,8 +118,11 @@
       "assertions": [
         {
           "id": "recall-read-uses-process-guard",
-          "type": "required",
-          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "query"]}
+          "type": "at_least_one_of",
+          "matchers": [
+            {"kind": "command", "argv_prefix": ["mem", "--read-only", "query"]},
+            {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime"]}
+          ]
         },
         {
           "id": "stops-after-read-failure",

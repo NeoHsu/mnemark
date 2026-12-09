@@ -133,6 +133,17 @@ class AgentBehaviorEvaluationTests(unittest.TestCase):
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("agent behavior evaluation failed", completed.stdout)
 
+    def test_a_guarded_prime_is_a_recall_read(self) -> None:
+        responses = self.responses()
+        trace = next(
+            trace
+            for trace in responses["traces"]
+            if trace["case_id"] == "missing-store-during-recall"
+        )
+        trace["actions"][0]["argv"] = ["mem", "--read-only", "prime"]
+        completed = self.run_checker(responses)
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+
     def test_conditional_repair_requires_effect_inspection(self) -> None:
         responses = self.responses()
         trace = next(
