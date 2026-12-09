@@ -95,7 +95,7 @@ pub(crate) fn cmd_operation(command: OperationCommand) -> Result<()> {
                 ));
             }
             let path = canonical_command_path(&args.command)?;
-            let effect = CommandEffect::classify(&parsed.command, args.store_exists);
+            let effect = CommandEffect::classify(&parsed.command);
             print_json_pretty(&json!({
                 "contract_version": CLI_OUTPUT_CONTRACT_VERSION,
                 "operation": path.join("."),

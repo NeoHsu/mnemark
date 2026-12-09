@@ -14,7 +14,7 @@ mod semantic;
 mod store;
 
 pub use health::graph_health;
-pub use materialize::{ensure_fresh, rebuild};
+pub use materialize::{ProjectionView, ensure_fresh, prepare_read, rebuild};
 pub use model::*;
 #[cfg(test)]
 pub(crate) use projection_db::attach_in_memory;

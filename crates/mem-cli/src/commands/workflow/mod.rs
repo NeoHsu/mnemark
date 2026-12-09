@@ -16,8 +16,7 @@ pub(crate) fn cmd_workflow(app: &App, command: WorkflowCommand) -> Result<()> {
     };
 
     app.require_schema()?;
-    let writes_store = matches!(&command, WorkflowCommand::Record(_))
-        || matches!(&command, WorkflowCommand::Show(args) if args.with_graph_context);
+    let writes_store = matches!(&command, WorkflowCommand::Record(_));
     let conn = if writes_store {
         app.conn()?
     } else {

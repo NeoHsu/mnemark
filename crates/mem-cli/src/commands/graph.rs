@@ -7,12 +7,19 @@ use super::*;
 
 pub(crate) fn cmd_graph(app: &App, command: GraphCommand) -> Result<()> {
     app.require_schema()?;
-    let strict_read = matches!(&command, GraphCommand::Stats | GraphCommand::Review(_))
-        || matches!(&command, GraphCommand::Candidates(args) if !args.unlinked);
-    let conn = if strict_read {
-        app.read_conn()?
-    } else {
+    // Reads build a stale projection in memory instead of writing it
+    // (ADR 0008); only these commands write the store or index/graph.db.
+    let writes = matches!(
+        &command,
+        GraphCommand::Rebuild
+            | GraphCommand::Ingest(_)
+            | GraphCommand::Accept(_)
+            | GraphCommand::Reject(_)
+    );
+    let conn = if writes {
         app.conn()?
+    } else {
+        app.read_conn()?
     };
     match command {
         GraphCommand::Rebuild => {
@@ -24,14 +31,14 @@ pub(crate) fn cmd_graph(app: &App, command: GraphCommand) -> Result<()> {
             print_json_pretty(&report)?;
         }
         GraphCommand::Explain(args) => {
-            graph::ensure_fresh(&conn, &app.root)?;
+            graph::prepare_read(&conn, &app.root)?;
             let scope_filter = graph_scope_filter(&args.scope)?;
             let report =
                 graph::explain(&conn, &args.reference, args.depth, scope_filter.as_deref())?;
             print_json_pretty(&report)?;
         }
         GraphCommand::Path(args) => {
-            graph::ensure_fresh(&conn, &app.root)?;
+            graph::prepare_read(&conn, &app.root)?;
             let scope_filter = graph_scope_filter(&args.scope)?;
             let report = graph::shortest_path(
                 &conn,
@@ -52,7 +59,7 @@ pub(crate) fn cmd_graph(app: &App, command: GraphCommand) -> Result<()> {
             }
         }
         GraphCommand::Query(args) => {
-            graph::ensure_fresh(&conn, &app.root)?;
+            graph::prepare_read(&conn, &app.root)?;
             let scope_filter = graph_scope_filter(&args.scope)?;
             let borrowed = scope_filter
                 .as_ref()
@@ -68,7 +75,7 @@ pub(crate) fn cmd_graph(app: &App, command: GraphCommand) -> Result<()> {
                     scopes: borrowed.as_deref(),
                     ..Default::default()
                 },
-                true,
+                false,
             )?;
             let scored_memory_ids = memory_hits
                 .into_iter()
@@ -101,7 +108,7 @@ pub(crate) fn cmd_graph(app: &App, command: GraphCommand) -> Result<()> {
             }
         }
         GraphCommand::Export(args) => {
-            graph::ensure_fresh(&conn, &app.root)?;
+            graph::prepare_read(&conn, &app.root)?;
             match args.format {
                 GraphExportFormat::Json => {
                     let export = graph::export_json(&conn)?;
@@ -111,7 +118,7 @@ pub(crate) fn cmd_graph(app: &App, command: GraphCommand) -> Result<()> {
         }
         GraphCommand::Candidates(args) => {
             if args.unlinked {
-                graph::ensure_fresh(&conn, &app.root)?;
+                graph::prepare_read(&conn, &app.root)?;
             }
             let scope_filter = graph_scope_filter(&args.scope)?;
             let borrowed = scope_filter

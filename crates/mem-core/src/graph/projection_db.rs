@@ -4,9 +4,10 @@
 //! `projection`. `memory.db` has no table of the same name, so graph queries
 //! name `graph_nodes` and `graph_edges` without a schema. The projection
 //! records the graph revision and the artifact manifest it was built from,
-//! and is fresh only while both still match. Nothing here writes `memory.db`,
-//! so a read-only command can refresh the projection, and `git` and bundles,
-//! which leave `index/` behind, never carry it.
+//! and is fresh only while both still match. A command that only reads
+//! builds a stale projection in its connection's TEMP schema instead, which
+//! SQLite searches first for a name without a schema, and so writes no
+//! file. `git` and bundles, which leave `index/` behind, never carry it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -30,24 +31,27 @@ const BUILT_FROM_REVISION_KEY: &str = "graph_revision";
 const BUILT_FROM_MANIFEST_KEY: &str = "manifest_digest";
 const LAST_REBUILT_AT_KEY: &str = "last_rebuilt_at";
 
-const PROJECTION_TABLES: &str = "
-    CREATE TABLE IF NOT EXISTS projection.projection_meta (
+/// The projection's tables and indexes, created in `schema`.
+fn projection_tables(schema: &str) -> String {
+    format!(
+        "
+    CREATE TABLE IF NOT EXISTS {schema}.projection_meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS projection.graph_nodes (
+    CREATE TABLE IF NOT EXISTS {schema}.graph_nodes (
         id TEXT PRIMARY KEY,
         kind TEXT NOT NULL,
         label TEXT NOT NULL,
         ref_table TEXT,
         ref_id TEXT,
         scope TEXT,
-        metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata) AND json_type(metadata) = 'object'),
+        metadata TEXT NOT NULL DEFAULT '{{}}' CHECK (json_valid(metadata) AND json_type(metadata) = 'object'),
         origin TEXT NOT NULL CHECK (origin IN ('deterministic', 'semantic')),
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
-    CREATE TABLE IF NOT EXISTS projection.graph_edges (
+    CREATE TABLE IF NOT EXISTS {schema}.graph_edges (
         id TEXT PRIMARY KEY,
         source_node_id TEXT NOT NULL,
         target_node_id TEXT NOT NULL,
@@ -59,19 +63,21 @@ const PROJECTION_TABLES: &str = "
         scope TEXT,
         weight REAL NOT NULL DEFAULT 1.0,
         origin TEXT NOT NULL CHECK (origin IN ('deterministic', 'semantic')),
-        metadata TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metadata) AND json_type(metadata) = 'object'),
+        metadata TEXT NOT NULL DEFAULT '{{}}' CHECK (json_valid(metadata) AND json_type(metadata) = 'object'),
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY(source_node_id) REFERENCES graph_nodes(id),
         FOREIGN KEY(target_node_id) REFERENCES graph_nodes(id)
     );
-    CREATE INDEX IF NOT EXISTS projection.idx_graph_nodes_kind ON graph_nodes(kind);
-    CREATE INDEX IF NOT EXISTS projection.idx_graph_nodes_label ON graph_nodes(label);
-    CREATE INDEX IF NOT EXISTS projection.idx_graph_edges_source ON graph_edges(source_node_id);
-    CREATE INDEX IF NOT EXISTS projection.idx_graph_edges_target ON graph_edges(target_node_id);
-    CREATE INDEX IF NOT EXISTS projection.idx_graph_edges_relation ON graph_edges(relation);
-    CREATE INDEX IF NOT EXISTS projection.idx_graph_edges_status ON graph_edges(status);
-    CREATE INDEX IF NOT EXISTS projection.idx_graph_edges_confidence ON graph_edges(confidence);";
+    CREATE INDEX IF NOT EXISTS {schema}.idx_graph_nodes_kind ON graph_nodes(kind);
+    CREATE INDEX IF NOT EXISTS {schema}.idx_graph_nodes_label ON graph_nodes(label);
+    CREATE INDEX IF NOT EXISTS {schema}.idx_graph_edges_source ON graph_edges(source_node_id);
+    CREATE INDEX IF NOT EXISTS {schema}.idx_graph_edges_target ON graph_edges(target_node_id);
+    CREATE INDEX IF NOT EXISTS {schema}.idx_graph_edges_relation ON graph_edges(relation);
+    CREATE INDEX IF NOT EXISTS {schema}.idx_graph_edges_status ON graph_edges(status);
+    CREATE INDEX IF NOT EXISTS {schema}.idx_graph_edges_confidence ON graph_edges(confidence);"
+    )
+}
 
 /// Where a store keeps its graph projection.
 pub fn projection_path(root: &Path) -> PathBuf {
@@ -95,6 +101,14 @@ pub(super) fn current_sources(conn: &Connection, root: &Path) -> Result<Projecti
 /// Attach the projection to `conn`, creating it first when it is missing.
 /// The connection must be able to write.
 pub(super) fn attach_for_write(conn: &Connection, root: &Path) -> Result<()> {
+    if has_temp_tables(conn)? {
+        // Graph writes name the tables without a schema, so they would fill
+        // the TEMP projection instead.
+        anyhow::bail!(
+            "the graph projection was built in memory on this connection; \
+             write index/graph.db from another connection"
+        );
+    }
     if !is_attached(conn)? {
         let path = checked_path(root)?;
         if let Some(parent) = path.parent() {
@@ -104,7 +118,7 @@ pub(super) fn attach_for_write(conn: &Connection, root: &Path) -> Result<()> {
     }
     let complete = has_tables(conn)?;
     conn.execute_batch("PRAGMA projection.journal_mode = WAL;")?;
-    conn.execute_batch(PROJECTION_TABLES)
+    conn.execute_batch(&projection_tables("projection"))
         .context("create the graph projection tables")?;
     if !complete {
         // Recreated tables are empty: forget what the old ones were built
@@ -145,13 +159,37 @@ fn attach(conn: &Connection, path: &Path) -> Result<()> {
 #[cfg(test)]
 pub(crate) fn attach_in_memory(conn: &Connection) -> Result<()> {
     conn.execute("ATTACH DATABASE ':memory:' AS projection", [])?;
-    conn.execute_batch(PROJECTION_TABLES)?;
+    conn.execute_batch(&projection_tables("projection"))?;
     Ok(())
 }
 
-/// Whether `conn` has a projection with its tables attached.
+/// Give `conn` empty projection tables in its TEMP schema, for a command
+/// that only reads. A projection attached to `conn` is detached first, so
+/// that nothing reads the stale one.
+pub(super) fn create_in_temp(conn: &Connection) -> Result<()> {
+    if is_attached(conn)? {
+        conn.execute_batch("DETACH DATABASE projection;")?;
+    }
+    conn.execute_batch(&projection_tables("temp"))
+        .context("create the graph projection tables in memory")?;
+    conn.execute_batch("DELETE FROM temp.graph_edges; DELETE FROM temp.graph_nodes;")?;
+    Ok(())
+}
+
+/// Whether `conn` has a projection to read: one built in its TEMP schema, or
+/// one attached with its tables.
 pub(super) fn is_available(conn: &Connection) -> Result<bool> {
-    Ok(is_attached(conn)? && has_tables(conn)?)
+    Ok(has_temp_tables(conn)? || (is_attached(conn)? && has_tables(conn)?))
+}
+
+fn has_temp_tables(conn: &Connection) -> Result<bool> {
+    let tables: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM temp.sqlite_master
+         WHERE type = 'table' AND name IN ('graph_nodes', 'graph_edges')",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(tables == 2)
 }
 
 fn is_attached(conn: &Connection) -> Result<bool> {

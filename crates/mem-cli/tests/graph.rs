@@ -384,7 +384,7 @@ fn graph_path_uses_stable_identity_for_equal_score_ties() {
 }
 
 #[test]
-fn graph_reads_recover_missing_materialized_tables() {
+fn graph_reads_answer_without_the_projection_tables_and_leave_them_to_a_rebuild() {
     let repo = TestRepo::new("graph-materialization-recovery");
     repo.run(&["init"]);
     repo.run(&[
@@ -416,13 +416,76 @@ fn graph_reads_recover_missing_materialized_tables() {
         .expect("drop materialized graph");
     drop(conn);
 
+    // A read builds the projection in memory and leaves index/graph.db as it
+    // is; a rebuild restores the tables.
     let recovered = json(&repo.run(&["graph", "path", "recover_a", "recover_b"]));
     assert_eq!(recovered["status"], "ok");
+    let conn = Connection::open(repo.join("index/graph.db")).expect("reopen graph db");
+    assert_eq!(table_count(&conn, "graph_edges"), 0);
+    drop(conn);
+
+    repo.run(&["graph", "rebuild"]);
     let conn = Connection::open(repo.join("index/graph.db")).expect("reopen graph db");
     let edges: i64 = conn
         .query_row("SELECT COUNT(*) FROM graph_edges", [], |row| row.get(0))
         .expect("recovered graph edges");
     assert!(edges > 0);
+}
+
+/// The projection's database file and the length of its write-ahead log. A
+/// reader of a WAL database may leave an empty log behind, as SQLite readers
+/// do, but writes nothing to it.
+fn projection_content(repo: &TestRepo) -> (Option<Vec<u8>>, usize) {
+    let wal = fs::read(repo.join("index/graph.db-wal")).map_or(0, |log| log.len());
+    (fs::read(repo.join("index/graph.db")).ok(), wal)
+}
+
+#[test]
+fn graph_reads_see_later_saves_without_writing_the_projection() {
+    let repo = TestRepo::new("graph-read-derives");
+    repo.run(&["init"]);
+    save_reference(
+        &repo,
+        "first_note",
+        "[\"topic:garnet\"]",
+        "Action: check garnet.",
+    );
+    repo.run(&["graph", "rebuild"]);
+    save_reference(
+        &repo,
+        "second_note",
+        "[\"topic:garnet\"]",
+        "Action: polish garnet.",
+    );
+    let before = projection_content(&repo);
+
+    let exported = repo.run(&["--read-only", "graph", "export"]);
+    assert!(exported.contains("memory:second_note"), "{exported}");
+    let explained = json(&repo.run(&["--read-only", "graph", "explain", "second_note"]));
+    assert_eq!(explained["status"], "ok", "{explained}");
+    let path = json(&repo.run(&["--read-only", "graph", "path", "first_note", "second_note"]));
+    assert_eq!(path["status"], "ok", "{path}");
+    let queried = repo.run(&["--read-only", "graph", "query", "polish garnet"]);
+    assert!(queried.contains("memory:second_note"), "{queried}");
+    let unlinked = repo.run(&["--read-only", "graph", "candidates", "--unlinked"]);
+    assert!(unlinked.contains("\"status\""), "{unlinked}");
+    let focused = repo.run(&["--read-only", "prime", "--focus", "polish garnet"]);
+    assert!(focused.contains("second_note"), "{focused}");
+
+    assert_eq!(projection_content(&repo), before);
+    assert_eq!(json(&repo.run(&["graph", "stats"]))["dirty"], true);
+}
+
+#[test]
+fn graph_query_reports_a_search_index_that_is_not_current() {
+    let repo = TestRepo::new("graph-query-index-unusable");
+    repo.run(&["init"]);
+    save_reference(&repo, "garnet_note", "[]", "Action: check garnet.");
+    fs::remove_dir_all(repo.join("index/search")).expect("remove search index");
+
+    let failed = repo.run_fail(&["--read-only", "graph", "query", "garnet"]);
+    assert!(failed.contains("mem reindex"), "{failed}");
+    assert!(!repo.join("index/search").exists());
 }
 
 #[test]

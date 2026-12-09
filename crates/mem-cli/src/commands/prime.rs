@@ -15,6 +15,12 @@ const REDUCED_WIDTHS: &[usize] = &[160, 100, 80];
 /// survive longest.
 const SECTIONS: &[&str] = &["user", "feedback", "preference", "project", "workflow"];
 
+/// What the graph focus says when the search index could not be read: a
+/// prime only reads, so it neither uses nor repairs an index that misses
+/// memories.
+const SEARCH_INDEX_NOT_CURRENT: &str = "the search index is not current, so memories that match \
+     the focus are left out; run `mem reindex`";
+
 /// What one rendering of the prime block includes.
 #[derive(Clone, Copy)]
 struct Layout {
@@ -35,6 +41,8 @@ struct PrimeView<'a> {
     scopes: &'a [String],
     sections: &'a [(&'a str, Vec<Memory>)],
     graph_context: Option<&'a mem_core::graph::GraphQueryReport>,
+    /// Why the graph focus lacks the memories that match the focus.
+    focus_notice: Option<&'a str>,
 }
 
 impl PrimeView<'_> {
@@ -187,11 +195,9 @@ pub(crate) fn cmd_prime(app: &App, args: PrimeArgs, proposal_hint: Option<&str>)
         return print_text(rendered);
     }
     app.require_schema()?;
-    let conn = if args.focus.is_some() {
-        app.conn()?
-    } else {
-        app.read_conn()?
-    };
+    // A focused prime builds a stale graph projection in memory, so every
+    // prime only reads (ADR 0008).
+    let conn = app.read_conn()?;
 
     let mut scopes: Vec<String> = if args.scope == "auto" {
         scope::detect_scope_set()?
@@ -215,9 +221,10 @@ pub(crate) fn cmd_prime(app: &App, args: PrimeArgs, proposal_hint: Option<&str>)
         sections.push((section, memories));
     }
 
+    let mut focus_notice = None;
     let graph_context = if let Some(focus) = args.focus.as_deref() {
-        mem_core::graph::ensure_fresh(&conn, &app.root)?;
-        let memory_hits = memory_index::search_hits(
+        mem_core::graph::prepare_read(&conn, &app.root)?;
+        let searched = memory_index::search_hits(
             &conn,
             &app.index_path,
             focus,
@@ -228,8 +235,18 @@ pub(crate) fn cmd_prime(app: &App, args: PrimeArgs, proposal_hint: Option<&str>)
                 scopes: Some(scope_refs.as_slice()),
                 ..Default::default()
             },
-            true,
-        )?;
+            false,
+        );
+        let memory_hits = match searched {
+            Ok(hits) => hits,
+            Err(error) => match memory_index::state(&conn, &app.index_path)? {
+                memory_index::IndexState::Current => return Err(error),
+                memory_index::IndexState::Stale | memory_index::IndexState::Unusable(_) => {
+                    focus_notice = Some(SEARCH_INDEX_NOT_CURRENT);
+                    Vec::new()
+                }
+            },
+        };
         let scored_memory_ids = memory_hits
             .into_iter()
             .map(|hit| (hit.id, hit.score))
@@ -271,6 +288,7 @@ pub(crate) fn cmd_prime(app: &App, args: PrimeArgs, proposal_hint: Option<&str>)
         scopes: &scopes,
         sections: &sections,
         graph_context: graph_context.as_ref(),
+        focus_notice,
     };
     let rendered = view.fit(budget, graph_limit)?;
     ensure_budget(&rendered, budget)?;
@@ -302,7 +320,7 @@ fn render_json(view: &PrimeView<'_>, layout: Layout) -> Result<String> {
             .collect::<Vec<_>>();
         body.insert((*section).to_string(), Value::Array(entries));
     }
-    let graph_context = match view.graph_context {
+    let mut graph_context = match view.graph_context {
         None => Value::Null,
         Some(_) if layout.graph_limit == 0 => json!({"status": "omitted_by_budget"}),
         Some(context) => json!({
@@ -313,6 +331,9 @@ fn render_json(view: &PrimeView<'_>, layout: Layout) -> Result<String> {
             "edges": context.edges.iter().take(layout.graph_limit).collect::<Vec<_>>()
         }),
     };
+    if let (Some(notice), Value::Object(context)) = (view.focus_notice, &mut graph_context) {
+        context.insert("notice".to_string(), json!(notice));
+    }
     let mut response = json!({
         "status": "ok",
         "root": view.app.root.display().to_string(),
@@ -458,6 +479,9 @@ fn render_text(view: &PrimeView<'_>, layout: Layout) -> String {
     }
     if let Some(context) = view.graph_context {
         output.push_str("[graph focus]\n");
+        if let Some(notice) = view.focus_notice {
+            output.push_str(&format!("- {notice}\n"));
+        }
         if context.nodes.is_empty() && context.edges.is_empty() {
             output.push_str("- no graph context matched the focus\n");
         } else if graph_limit == 0 {

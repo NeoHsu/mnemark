@@ -8,7 +8,7 @@ pub(super) fn show(app: &App, conn: &Connection, args: WorkflowShowArgs) -> Resu
         .map(|scopes| scopes.iter().map(String::as_str).collect::<Vec<_>>());
     let workflow = workflow_by_ref_in_scopes(conn, &args.reference, scope_refs.as_deref())?;
     let graph_context = if args.with_graph_context {
-        mem_core::graph::ensure_fresh(conn, &app.root)?;
+        mem_core::graph::prepare_read(conn, &app.root)?;
         let scopes = if workflow.scope == "global" {
             vec!["global".to_string()]
         } else {

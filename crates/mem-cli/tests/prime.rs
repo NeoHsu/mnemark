@@ -7,6 +7,45 @@ use serde_json::json;
 use crate::support::TestRuntimeStore;
 
 #[test]
+fn focused_prime_without_a_current_search_index_says_so_and_primes_the_rest() {
+    let store = TestRuntimeStore::new("prime-focus-index-unusable");
+    store.run(&["init"]);
+    store.run(&[
+        "save",
+        "--type",
+        "preference",
+        "--name",
+        "concise_replies",
+        "--content",
+        "Trigger: replying. Action: answer concisely. Why: the user asked.",
+        "--force",
+    ]);
+    fs::remove_dir_all(store.home().join("index/search")).expect("remove search index");
+
+    let text = store.run(&["--read-only", "prime", "--focus", "concise replies"]);
+    assert!(text.contains("[graph focus]"), "{text}");
+    assert!(text.contains("the search index is not current"), "{text}");
+    assert!(text.contains("`mem reindex`"), "{text}");
+    assert!(text.contains("concise_replies"), "{text}");
+
+    let primed: serde_json::Value = serde_json::from_str(&store.run(&[
+        "--read-only",
+        "prime",
+        "--focus",
+        "concise replies",
+        "--format",
+        "json",
+    ]))
+    .expect("prime json");
+    let notice = primed["graph_context"]["notice"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(notice.contains("mem reindex"), "{primed}");
+    // A prime only reads: the index stays as it was.
+    assert!(!store.home().join("index/search").exists());
+}
+
+#[test]
 fn prime_renders_sections_and_protocol() {
     let store = TestRuntimeStore::new("prime-basic");
     store.run(&["init"]);

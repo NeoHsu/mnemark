@@ -46,7 +46,7 @@ pub(crate) enum OperationCommand {
 pub(crate) struct OperationInspectArgs {
     #[arg(
         long,
-        help = "Classify conditional behavior as if the active store already exists"
+        help = "Accepted for compatibility; no effect depends on whether the store exists"
     )]
     pub(crate) store_exists: bool,
     #[arg(

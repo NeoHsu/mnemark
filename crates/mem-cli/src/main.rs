@@ -164,7 +164,7 @@ fn run(cli: Cli) -> Result<()> {
     // --home or MNEMARK_HOME.
     let mut app = App::discover_runtime_with_home(cli.home.as_deref())?;
     app.lock_timeout = std::time::Duration::from_secs(cli.lock_timeout);
-    let effect = CommandEffect::classify(&command, app.db_path.exists());
+    let effect = CommandEffect::classify(&command);
     if policy.enforced && effect.mutates() {
         return Err(read_only_violation_error(
             &effect,

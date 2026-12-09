@@ -54,11 +54,13 @@ agent policy and the managed session hook run the session gate,
 compatibility, the store, and its schema, and makes the effect boundary
 process-enforced. Query only records access when `--touch`
 is explicit and never repairs a stale index unless `--repair-index` is explicit.
-`mem prime --focus ...`, graph explain/path/query/
-export, `graph candidates --unlinked`, and workflow graph-context reads take the
-store lock because they may rebuild a stale or missing graph projection.
-`prime --focus` and `graph query` can also repair a stale Tantivy index before
-lexical start-node resolution.
+`mem prime --focus ...`, graph explain/path/query/export,
+`graph candidates --unlinked`, and workflow graph-context reads are read-only
+too: a stale or missing graph projection is built in their SQLite connection's
+TEMP schema for that call, so they take no lock and write no file (ADR 0008).
+They do not repair a stale Tantivy index either: a focused prime leaves out the
+memories it would have matched and says so, and `graph query` fails as
+`mem query` does.
 
 ## Configuration
 
@@ -85,9 +87,10 @@ repairs are explicit through `mem migrate --dry-run` and backup-first
 `mem migrate`. The graph projection is deterministic local context and can be
 rebuilt from active SQLite memories, workflow run records, durable semantic
 assertions, `manifest.toml`, and artifacts. It is not an embedding index and has
-no external provider requirement. Graph-dependent reads rebuild it only when it
-is stale or missing; `mem graph stats` is deliberately non-mutating. Durable
-semantic tables are never silently recreated as if their data were disposable.
+no external provider requirement. Graph reads build it in memory when it is
+stale or missing; `mem graph rebuild` and graph writes persist it, and
+`mem graph stats` is deliberately non-mutating. Durable semantic tables are
+never silently recreated as if their data were disposable.
 
 ### Revisions
 
@@ -167,12 +170,10 @@ from, is rebuildable local state.
 
 | Command class | Durable store effect | Rebuildable or external effect | Network |
 | --- | --- | --- | --- |
-| `contract`, default `query`, `show`, plain `prime`, `doctor`, memory `stats`/`history`/`export`, `audit`, `retro`, `reconcile`, `context --detect`, `config show`, `bundle inspect`, ordinary workflow/artifact reads, `graph stats`/`review`, ordinary `graph candidates` | None | None | None |
+| `contract`, default `query`, `show`, plain `prime`, `prime --focus`, `doctor`, memory `stats`/`history`/`export`, `audit`, `retro`, `reconcile`, `context --detect`, `config show`, `bundle inspect`, workflow/artifact reads including `workflow show --with-graph-context`, `graph stats`/`review`/`explain`/`path`/`query`/`export`, ordinary `graph candidates` and `graph candidates --unlinked` | None | None; a stale graph projection is built in memory for the call | None |
 | `query --touch` | Access telemetry | None | None |
 | `query --repair-index`, `reindex` | None | Tantivy index and index metadata | None |
 | `graph rebuild` | None | Replaces graph projection and its metadata | None |
-| Graph explain/path/export, `graph candidates --unlinked`, `workflow show --with-graph-context` | None | Graph projection when stale or missing | None |
-| `prime --focus`, `graph query` | None | Graph projection and stale Tantivy repair when needed | None |
 | `save`, update/supersede/delete, `gc`, `audit --fix`, workflow record, ambiguity writes | SQLite durable state | Index update; the graph projection reads as stale | None |
 | Graph ingest/accept/reject | Durable semantic edge/revision and ambiguity state | Graph projection refresh | None |
 | Artifact add/update/remove | `manifest.toml` and artifact files | None; the graph projection reads as stale | None |
@@ -191,9 +192,9 @@ from, is rebuildable local state.
 
 <!-- markdownlint-enable MD013 -->
 
-No read command initializes or migrates a store. Commands whose logical result
-is a read but which can refresh only rebuildable local state are called out
-explicitly.
+No read command initializes or migrates a store, and none writes `index/`: a
+read that needs a stale graph projection builds it in its SQLite connection's
+TEMP schema, and a search does not repair a stale index (ADR 0008).
 
 ## Read-only stores
 

@@ -346,3 +346,62 @@ fn proposal_hint_is_one_line_and_validated() {
     ));
     assert_eq!(contract["skill_compatibility"]["compatible"], true);
 }
+
+#[cfg(unix)]
+#[test]
+fn read_only_store_answers_focused_primes_and_graph_reads_from_a_stale_projection() {
+    let repo = TestRepo::new("read-only-store-stale-graph");
+    seed_store(&repo);
+    repo.run(&["graph", "rebuild"]);
+    // A save after the rebuild leaves the projection on disk stale.
+    let saved = repo.run(&[
+        "save",
+        "--type",
+        "project",
+        "--name",
+        "rollback_drill_first",
+        "--tags",
+        r#"["topic:release"]"#,
+        "--content",
+        "Trigger: planning a rollback. Action: drill the rollback before the release. \
+         Why: an untested rollback once failed.",
+        "--force",
+    ]);
+    assert!(saved.contains(r#""status":"saved""#), "{saved}");
+    assert_eq!(parse_json(&repo.run(&["graph", "stats"]))["dirty"], true);
+    let Some(_read_only) = read_only_tree::ReadOnlyTree::new(repo.path()) else {
+        return;
+    };
+    let before = read_only_tree::snapshot(repo.path());
+
+    let focused = parse_json(&repo.run(&[
+        "--read-only",
+        "prime",
+        "--focus",
+        "rollback drill",
+        "--format",
+        "json",
+    ]));
+    let graph = focused["graph_context"].to_string();
+    assert!(graph.contains("rollback_drill_first"), "{focused}");
+    assert!(
+        focused["graph_context"].get("notice").is_none(),
+        "{focused}"
+    );
+    let explained =
+        parse_json(&repo.run(&["--read-only", "graph", "explain", "rollback_drill_first"]));
+    assert_eq!(explained["status"], "ok", "{explained}");
+    let queried = repo.run(&["--read-only", "graph", "query", "rollback drill"]);
+    assert!(queried.contains("rollback_drill_first"), "{queried}");
+    let checklist = repo.run(&[
+        "--read-only",
+        "workflow",
+        "show",
+        "sprint_status",
+        "--with-graph-context",
+        "--checklist",
+    ]);
+    assert!(checklist.contains("[graph-context"), "{checklist}");
+
+    assert_eq!(read_only_tree::snapshot(repo.path()), before);
+}

@@ -188,8 +188,8 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   simplified characters, and the character pairs above. After upgrading,
   `mem query` reports `compatibility` until the index is rebuilt.
   `mem migrate` rebuilds it; on a store that needs no migration, run
-  `mem reindex` once. `mem save`, `mem prime --focus`, and
-  `mem query --repair-index` also rebuild it on their own.
+  `mem reindex` once. `mem save` and `mem query --repair-index` also rebuild
+  it on their own.
 - `mem save` detects a likely duplicate by shared wording instead of shared
   characters. It ignores the `Trigger:` / `Action:` / `Why:` labels, compares
   adjacent word pairs produced by the search analyzer, and holds a save back
@@ -204,14 +204,25 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   The search index records the revision it reflects; the graph projection
   records the revision, a digest of `manifest.toml`, and its schema version.
   A view that missed a change reads as stale: `mem query` refuses to answer
-  from a stale index unless `--repair-index` is passed, graph reads rebuild
-  the projection, and `mem doctor` and `mem graph stats` report it.
+  from a stale index unless `--repair-index` is passed, graph reads build the
+  projection in memory, and `mem doctor` and `mem graph stats` report it.
   `query --touch` changes no revision, so recording access does not
   invalidate the index.
-- Graph reads that refresh the projection no longer write `memory.db`, and
-  `mem graph rebuild` writes only `index/graph.db`. The projection no longer
+- `mem graph rebuild` writes only `index/graph.db`. The projection no longer
   travels through Git either: every rebuild used to rewrite its tables inside
   the synced `memory.db`.
+- `mem prime --focus`, `mem workflow show --with-graph-context`, and
+  `mem graph explain`, `path`, `query`, `export`, and `candidates --unlinked`
+  now only read. When the graph projection is stale or missing, they build it
+  in their SQLite connection's TEMP schema for that call instead of writing
+  `index/graph.db`, so they take no store lock, run under `--read-only`, and
+  answer on a read-only store. `mem graph rebuild`, graph ingest, accept, and
+  reject, and `mem merge` still persist the projection; until one of them
+  runs, each such read rebuilds it, about 0.3 s at 1,000 memories. These reads
+  no longer repair a stale search index either: a focused prime leaves out the
+  memories it would have matched and says so in its graph section, as
+  `graph_context.notice` in JSON, and `mem graph query` fails as `mem query`
+  does until `mem reindex` runs.
 - `mem prime` no longer ranks memories by `access_count`, and `mem audit`
   no longer reports `stale_low_access`, `low_confidence_high_access`, or
   `cleanup_candidates`. Since 0.6.0 only `query --touch` records an access,

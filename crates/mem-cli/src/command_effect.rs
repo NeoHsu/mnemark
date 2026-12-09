@@ -75,7 +75,7 @@ impl CommandEffect {
         !matches!(self.network, NetworkEffect::None)
     }
 
-    pub(crate) fn classify(command: &Command, store_exists: bool) -> Self {
+    pub(crate) fn classify(command: &Command) -> Self {
         let read_only = || Self::new(StoreAccess::ReadOnly);
         let exclusive = || Self::new(StoreAccess::ExclusiveLock);
 
@@ -92,9 +92,8 @@ impl CommandEffect {
             Command::Query(args) if args.touch && !args.no_touch => exclusive().durable(),
             Command::Query(args) if args.repair_index => exclusive().rebuildable(),
             Command::Query(_) | Command::Show(_) => read_only(),
-            Command::Prime(args) if args.focus.is_some() && store_exists => {
-                exclusive().rebuildable()
-            }
+            // A focused prime and the graph reads build a stale graph
+            // projection in memory, so they write nothing (ADR 0008).
             Command::Prime(_) | Command::Doctor(_) => read_only(),
             Command::Sync(args) if args.dry_run => read_only(),
             Command::Sync(args) => {
@@ -141,7 +140,6 @@ impl CommandEffect {
             Command::Retro { .. } => read_only(),
             Command::Workflow { command } => match command {
                 WorkflowCommand::Record(_) => exclusive().durable().rebuildable(),
-                WorkflowCommand::Show(args) if args.with_graph_context => exclusive().rebuildable(),
                 WorkflowCommand::New(_) => Self::new(StoreAccess::None).output_file(),
                 WorkflowCommand::Validate(args) if args.file.is_some() && !args.check_artifacts => {
                     Self::new(StoreAccess::None)
@@ -166,17 +164,17 @@ impl CommandEffect {
                 }
             },
             Command::Graph { command } => match command {
-                GraphCommand::Stats | GraphCommand::Review(_) => read_only(),
-                GraphCommand::Candidates(args) if !args.unlinked => read_only(),
-                GraphCommand::Ingest(_) | GraphCommand::Accept(_) | GraphCommand::Reject(_) => {
-                    exclusive().durable().rebuildable()
-                }
-                GraphCommand::Rebuild
+                GraphCommand::Stats
+                | GraphCommand::Review(_)
                 | GraphCommand::Explain(_)
                 | GraphCommand::Path(_)
                 | GraphCommand::Query(_)
                 | GraphCommand::Export(_)
-                | GraphCommand::Candidates(_) => exclusive().rebuildable(),
+                | GraphCommand::Candidates(_) => read_only(),
+                GraphCommand::Ingest(_) | GraphCommand::Accept(_) | GraphCommand::Reject(_) => {
+                    exclusive().durable().rebuildable()
+                }
+                GraphCommand::Rebuild => exclusive().rebuildable(),
             },
         }
     }
@@ -188,55 +186,43 @@ mod tests {
     use crate::args::Cli;
     use clap::Parser;
 
-    fn effect(args: &[&str], store_exists: bool) -> CommandEffect {
+    fn effect(args: &[&str]) -> CommandEffect {
         let cli = Cli::try_parse_from(args)
             .unwrap_or_else(|error| panic!("parse {}: {error}", args.join(" ")));
-        CommandEffect::classify(&cli.command, store_exists)
+        CommandEffect::classify(&cli.command)
     }
 
     #[test]
-    fn classifies_conditional_store_and_network_effects() {
+    fn classifies_conditional_and_network_effects() {
         let none = CommandEffect::new(StoreAccess::None);
         let read = CommandEffect::new(StoreAccess::ReadOnly);
         let exclusive = CommandEffect::new(StoreAccess::ExclusiveLock);
 
-        let cases: &[(&[&str], bool, CommandEffect)] = &[
-            (&["mem", "contract"], false, none),
-            (&["mem", "schema", "list"], false, none),
-            (&["mem", "operation", "list"], false, none),
-            (&["mem", "context", "--detect"], false, none),
-            (&["mem", "config", "show"], false, none),
-            (&["mem", "setup", "list"], false, none),
-            (&["mem", "setup", "pi", "--dry-run"], false, none),
-            (&["mem", "setup", "pi"], false, none.output_file()),
-            (&["mem", "migrate", "--dry-run"], true, read),
-            (&["mem", "query", "term"], true, read),
-            (&["mem", "show", "name", "id:other"], true, read),
-            (
-                &["mem", "query", "term", "--touch"],
-                true,
-                exclusive.durable(),
-            ),
+        let cases: &[(&[&str], CommandEffect)] = &[
+            (&["mem", "contract"], none),
+            (&["mem", "schema", "list"], none),
+            (&["mem", "operation", "list"], none),
+            (&["mem", "context", "--detect"], none),
+            (&["mem", "config", "show"], none),
+            (&["mem", "setup", "list"], none),
+            (&["mem", "setup", "pi", "--dry-run"], none),
+            (&["mem", "setup", "pi"], none.output_file()),
+            (&["mem", "migrate", "--dry-run"], read),
+            (&["mem", "query", "term"], read),
+            (&["mem", "show", "name", "id:other"], read),
+            (&["mem", "query", "term", "--touch"], exclusive.durable()),
             (
                 &["mem", "query", "term", "--repair-index"],
-                true,
                 exclusive.rebuildable(),
             ),
             (
                 &["mem", "query", "term", "--touch", "--repair-index"],
-                true,
                 exclusive.durable().rebuildable(),
             ),
-            (&["mem", "prime", "--focus", "task"], false, read),
-            (
-                &["mem", "prime", "--focus", "task"],
-                true,
-                exclusive.rebuildable(),
-            ),
-            (&["mem", "sync", "--dry-run"], true, read),
+            (&["mem", "prime", "--focus", "task"], read),
+            (&["mem", "sync", "--dry-run"], read),
             (
                 &["mem", "sync"],
-                true,
                 exclusive
                     .durable()
                     .rebuildable()
@@ -244,7 +230,6 @@ mod tests {
             ),
             (
                 &["mem", "sync", "--push"],
-                true,
                 exclusive
                     .durable()
                     .rebuildable()
@@ -252,23 +237,16 @@ mod tests {
             ),
             (
                 &["mem", "bundle", "export", "store.tgz"],
-                true,
                 CommandEffect::new(StoreAccess::SharedLock).output_file(),
             ),
-            (&["mem", "bundle", "inspect", "store.tgz"], false, none),
+            (&["mem", "bundle", "inspect", "store.tgz"], none),
             (
                 &["mem", "workflow", "show", "release", "--with-graph-context"],
-                true,
-                exclusive.rebuildable(),
+                read,
             ),
-            (
-                &["mem", "workflow", "new", "release"],
-                false,
-                none.output_file(),
-            ),
+            (&["mem", "workflow", "new", "release"], none.output_file()),
             (
                 &["mem", "workflow", "validate", "--file", "release.yaml"],
-                false,
                 none,
             ),
             (
@@ -280,47 +258,45 @@ mod tests {
                     "release.yaml",
                     "--check-artifacts",
                 ],
-                true,
                 read,
             ),
-            (&["mem", "artifact", "list"], true, read),
+            (&["mem", "artifact", "list"], read),
             (
                 &["mem", "artifact", "remove", "helper"],
-                true,
                 exclusive.durable().rebuildable(),
             ),
-            (&["mem", "ambiguity", "list"], true, read),
-            (&["mem", "graph", "stats"], true, read),
-            (&["mem", "graph", "review"], true, read),
-            (&["mem", "graph", "candidates"], true, read),
-            (
-                &["mem", "graph", "candidates", "--unlinked"],
-                true,
-                exclusive.rebuildable(),
-            ),
+            (&["mem", "ambiguity", "list"], read),
+            (&["mem", "graph", "stats"], read),
+            (&["mem", "graph", "review"], read),
+            (&["mem", "graph", "candidates"], read),
+            (&["mem", "graph", "candidates", "--unlinked"], read),
+            (&["mem", "graph", "query", "release"], read),
+            (&["mem", "graph", "explain", "release"], read),
+            (&["mem", "graph", "path", "release", "deploy"], read),
+            (&["mem", "graph", "export"], read),
+            (&["mem", "graph", "rebuild"], exclusive.rebuildable()),
             (
                 &["mem", "graph", "ingest", "edges.json"],
-                true,
                 exclusive.durable().rebuildable(),
             ),
         ];
 
-        for (args, store_exists, expected) in cases {
-            assert_eq!(effect(args, *store_exists), *expected, "{}", args.join(" "));
+        for (args, expected) in cases {
+            assert_eq!(effect(args), *expected, "{}", args.join(" "));
         }
 
         // Only a command that reaches the network releases the lock while it
         // runs; every other writer holds it from start to end.
-        assert!(effect(&["mem", "sync"], true).locks_in_steps());
-        assert!(effect(&["mem", "sync", "--push"], true).locks_in_steps());
-        assert!(!effect(&["mem", "sync", "--dry-run"], true).locks_in_steps());
-        assert!(!effect(&["mem", "save", "--name", "x", "--content", "y"], true).locks_in_steps());
-        assert!(!effect(&["mem", "bundle", "export", "store.tgz"], true).locks_in_steps());
+        assert!(effect(&["mem", "sync"]).locks_in_steps());
+        assert!(effect(&["mem", "sync", "--push"]).locks_in_steps());
+        assert!(!effect(&["mem", "sync", "--dry-run"]).locks_in_steps());
+        assert!(!effect(&["mem", "save", "--name", "x", "--content", "y"]).locks_in_steps());
+        assert!(!effect(&["mem", "bundle", "export", "store.tgz"]).locks_in_steps());
 
-        assert!(!effect(&["mem", "query", "anything"], true).mutates());
-        assert!(effect(&["mem", "save", "--name", "x", "--content", "y"], true).mutates());
-        assert!(!effect(&["mem", "setup", "pi", "--dry-run"], false).mutates());
-        assert!(effect(&["mem", "setup", "pi"], false).mutates());
+        assert!(!effect(&["mem", "query", "anything"]).mutates());
+        assert!(effect(&["mem", "save", "--name", "x", "--content", "y"]).mutates());
+        assert!(!effect(&["mem", "setup", "pi", "--dry-run"]).mutates());
+        assert!(effect(&["mem", "setup", "pi"]).mutates());
     }
 
     #[test]
@@ -361,7 +337,7 @@ mod tests {
         ];
 
         for args in cases {
-            let _ = effect(args, true);
+            let _ = effect(args);
         }
     }
 

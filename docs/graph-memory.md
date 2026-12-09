@@ -29,7 +29,7 @@ mem graph path release_runbook \
   artifact:artifacts/scripts/build-release.sh \
   --direction any
 mem graph query "release safety" --scope auto --depth 2 --direction outgoing
-mem prime --focus "release safety"
+mem --read-only prime --focus "release safety"
 mem graph export --format json
 mem graph candidates --scope auto --limit 50
 mem graph candidates --scope auto --changed-since 2026-07-01T00:00:00Z
@@ -58,14 +58,16 @@ Its durable sources stay in `memory.db`, together with:
 The projection records what it was built from: the `graph_revision` of
 `memory.db`, which every write to memories, semantic edges, or workflow runs
 changes; a digest of `manifest.toml`; and the graph schema version.
-Graph-dependent read commands rebuild it only when one of them no longer
-matches or the projection is missing, so a write by another process, a Git
-pull, or an artifact change is never answered from an old projection. Durable
-semantic tables are never treated as disposable materialization. Graph reads
-never write `memory.db`; `graph query` can repair a stale search index before
-resolving lexical start nodes. `mem graph stats` never rebuilds implicitly, so
-its `dirty` field, true while the projection is stale or missing, remains
-useful; run `mem graph rebuild` explicitly when inspecting stale counts.
+When one of them no longer matches or the projection is missing, a graph read
+builds the projection in its SQLite connection's TEMP schema for that call, so a
+write by another process, a Git pull, or an artifact change is never answered
+from an old projection, and the read writes no file. `mem graph rebuild`, graph
+writes, and `mem merge` persist it. Durable semantic tables are never treated as
+disposable materialization. Graph reads never write `memory.db` or `index/`,
+and `graph query` fails on a stale search index as `mem query` does.
+`mem graph stats` never rebuilds implicitly, so its `dirty` field, true while
+the projection is stale or missing, remains useful; run `mem graph rebuild`
+explicitly when inspecting stale counts.
 
 Normal rebuilds include active, unexpired memories. Superseded rows remain only
 as lineage nodes so `superseded_by` paths stay explainable; ordinary deleted and
