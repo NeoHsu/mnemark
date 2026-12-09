@@ -25,6 +25,9 @@ VERSIONED_AGENT_EVALS = (
     Path("evals/agent-behavior-v1.json"),
     Path("evals/agent-behavior-reference-v1.json"),
 )
+# The README evidence row that names the newest release. Release preparation
+# moves it with every other pin, so it names the release being prepared.
+PUBLISHED_RELEASE_ROW = re.compile(r"^\| Published release \| `([^`]*)`", re.MULTILINE)
 
 
 def parse_args() -> argparse.Namespace:
@@ -185,6 +188,15 @@ def verify(repo: Path, release_tag: str | None) -> tuple[str, list[str]]:
     for relative in VERSIONED_SKILL_DOCS:
         if source not in read_text(repo_file(repo, relative)):
             errors.append(f"{relative} is missing tag-pinned skill source {source}")
+
+    published = PUBLISHED_RELEASE_ROW.search(read_text(repo_file(repo, "README.md")))
+    if published is None:
+        errors.append("README.md has no `Published release` evidence row")
+    elif published.group(1) != expected_tag:
+        errors.append(
+            f"README.md Published release {published.group(1)!r} "
+            f"does not match {expected_tag!r}"
+        )
 
     for relative in VERSIONED_AGENT_EVALS:
         eval_document = load_json(repo_file(repo, relative))

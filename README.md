@@ -262,7 +262,7 @@ its exact skill package.
 
 | Evidence | Boundary |
 | --- | --- |
-| Published release | `v0.9.0` points to its own release commit; it is not evidence for this `main` revision |
+| Published release | `v0.11.2` points to its own release commit; it is not evidence for this `main` revision |
 | Supported store | One operating-system user, private store, up to 10,000 memories |
 | Published latency baseline | Retained `v0.8.0` Apple M2 Max report; not a cross-machine SLO |
 | Current source gates | Formatting, tests, security, retrieval, recovery, binary-size, and benchmark checks are configured locally and in CI |

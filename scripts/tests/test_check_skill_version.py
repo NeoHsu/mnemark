@@ -88,6 +88,8 @@ class SkillVersionCheckerTests(unittest.TestCase):
             path = self.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(source + "\n", encoding="utf-8")
+        with (self.root / "README.md").open("a", encoding="utf-8") as readme:
+            readme.write(published_release_row(f"v{VERSION}"))
         agent_eval = {
             "schema_version": 1,
             "trace": {
@@ -177,6 +179,30 @@ class SkillVersionCheckerTests(unittest.TestCase):
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("execution gate", completed.stderr)
         self.assertIn("tag-pinned skill source", completed.stderr)
+
+    def test_rejects_a_published_release_row_left_at_an_older_release(self) -> None:
+        readme = self.root / "README.md"
+        text = readme.read_text(encoding="utf-8")
+        readme.write_text(
+            text.replace(
+                published_release_row(f"v{VERSION}"), published_release_row("v1.1.0")
+            ),
+            encoding="utf-8",
+        )
+        completed = self.run_checker()
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("README.md Published release 'v1.1.0'", completed.stderr)
+
+        readme.write_text(
+            text.replace(published_release_row(f"v{VERSION}"), ""), encoding="utf-8"
+        )
+        completed = self.run_checker()
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("no `Published release` evidence row", completed.stderr)
+
+
+def published_release_row(tag: str) -> str:
+    return f"| Published release | `{tag}` points to its own release commit |\n"
 
 
 if __name__ == "__main__":
