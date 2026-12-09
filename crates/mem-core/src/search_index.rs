@@ -614,11 +614,18 @@ fn apply_field_boosts(parser: &mut QueryParser, fields: &IndexFields) {
 /// Builds the query for ordinary, non-raw text without a query-syntax parser.
 ///
 /// The text is data: words such as `AND`, `OR`, `NOT`, and `IN` are searched
-/// like any other word instead of being read as operators. The result keeps
-/// the shape the parser gave operator-free text. Each whitespace-separated
-/// word matches in any searchable field, a word the analyzer splits into
-/// several terms (an identifier, or Chinese text without spaces) matches as
-/// a phrase, and any word may match.
+/// like any other word instead of being read as operators. Each
+/// whitespace-separated word matches in any searchable field, and any word may
+/// match. A word that the analyzer splits into several terms matches in one of
+/// two ways:
+///
+/// - Chinese or Japanese text, which is written without spaces between words,
+///   matches when two of its distinct terms occur anywhere in the memory, in
+///   any order. A memory where all of them stand next to each other ranks
+///   higher. Two terms, rather than a share of them, keep a long sentence
+///   whose other terms are function words matching.
+/// - Any other word, such as the identifier `rust_tests_env`, matches as a
+///   phrase.
 fn build_literal_query(
     index: &Index,
     query_text: &str,
@@ -634,40 +641,97 @@ fn build_literal_query(
             positioned_terms.push((token.position, token.text.clone()));
         }
         drop(stream);
-        if positioned_terms.is_empty() {
-            continue;
-        }
-        let field_clauses = boosted_search_fields(fields)
-            .into_iter()
-            .map(|(field, boost)| {
-                let query: Box<dyn Query> = match positioned_terms.as_slice() {
-                    [(_, text)] => Box::new(TermQuery::new(
-                        Term::from_field_text(field, text),
-                        IndexRecordOption::WithFreqs,
-                    )),
-                    terms => Box::new(PhraseQuery::new_with_offset(
-                        terms
-                            .iter()
-                            .map(|(position, text)| (*position, Term::from_field_text(field, text)))
-                            .collect(),
-                    )),
-                };
-                (
-                    Occur::Should,
-                    Box::new(BoostQuery::new(query, boost)) as Box<dyn Query>,
-                )
-            })
-            .collect::<Vec<_>>();
-        word_clauses.push((
-            Occur::Should,
-            Box::new(BooleanQuery::new(field_clauses)) as Box<dyn Query>,
-        ));
+        let word_query = match positioned_terms.as_slice() {
+            [] => continue,
+            [(_, text)] => in_any_field(fields, |field| term_query(field, text)),
+            terms if search_tokenizer::written_without_spaces(word) => {
+                unspaced_word_query(fields, terms)
+            }
+            terms => in_any_field(fields, |field| phrase_query(field, terms)),
+        };
+        word_clauses.push((Occur::Should, word_query));
     }
     Ok(if word_clauses.is_empty() {
         None
     } else {
         Some(Box::new(BooleanQuery::new(word_clauses)))
     })
+}
+
+/// Extra weight of the phrase match for a word written without spaces, so a
+/// memory with the word's terms next to each other ranks above one with the
+/// same terms apart.
+const ADJACENT_TERMS_BOOST: f32 = 2.0;
+
+/// Query for a word written without spaces between its own words: two of its
+/// distinct terms, or its only one, in any fields, plus a bonus where the
+/// terms form the phrase.
+fn unspaced_word_query(fields: &IndexFields, terms: &[(usize, String)]) -> Box<dyn Query> {
+    let mut distinct: Vec<&str> = Vec::new();
+    for (_, text) in terms {
+        if text.chars().any(char::is_alphanumeric) && !distinct.contains(&text.as_str()) {
+            distinct.push(text);
+        }
+    }
+    let required = distinct.len().min(2);
+    let term_clauses = distinct
+        .iter()
+        .map(|text| {
+            (
+                Occur::Should,
+                in_any_field(fields, |field| term_query(field, text)),
+            )
+        })
+        .collect();
+    let adjacent = in_any_field(fields, |field| phrase_query(field, terms));
+    Box::new(BooleanQuery::new(vec![
+        (
+            Occur::Must,
+            Box::new(BooleanQuery::with_minimum_required_clauses(
+                term_clauses,
+                required,
+            )),
+        ),
+        (
+            Occur::Should,
+            Box::new(BoostQuery::new(adjacent, ADJACENT_TERMS_BOOST)),
+        ),
+    ]))
+}
+
+/// `query_for` each searchable field, weighted by the field's boost; a match
+/// in any field matches.
+fn in_any_field(
+    fields: &IndexFields,
+    query_for: impl Fn(Field) -> Box<dyn Query>,
+) -> Box<dyn Query> {
+    Box::new(BooleanQuery::new(
+        boosted_search_fields(fields)
+            .into_iter()
+            .map(|(field, boost)| {
+                (
+                    Occur::Should,
+                    Box::new(BoostQuery::new(query_for(field), boost)) as Box<dyn Query>,
+                )
+            })
+            .collect(),
+    ))
+}
+
+fn term_query(field: Field, text: &str) -> Box<dyn Query> {
+    Box::new(TermQuery::new(
+        Term::from_field_text(field, text),
+        IndexRecordOption::WithFreqs,
+    ))
+}
+
+fn phrase_query(field: Field, terms: &[(usize, String)]) -> Box<dyn Query> {
+    Box::new(PhraseQuery::new_with_offset(
+        terms
+            .iter()
+            .map(|(position, text)| (*position, Term::from_field_text(field, text)))
+            .collect(),
+    ))
 }
 
 fn registered_analyzer(index: &Index) -> Result<TextAnalyzer> {
@@ -677,6 +741,8 @@ fn registered_analyzer(index: &Index) -> Result<TextAnalyzer> {
         .context("multilingual tokenizer is not registered")
 }
 
+/// Builds the `--fuzzy` query: every term must match in some field, within
+/// one edit, which also recovers a mistyped character of a Chinese word.
 fn build_fuzzy_query(
     index: &Index,
     query_text: &str,
@@ -698,23 +764,15 @@ fn build_fuzzy_query(
     let token_clauses = tokens
         .iter()
         .map(|token| {
-            let field_clauses = boosted_search_fields(fields)
-                .into_iter()
-                .map(|(field, boost)| {
-                    let query = Box::new(FuzzyTermQuery::new(
+            (
+                Occur::Must,
+                in_any_field(fields, |field| {
+                    Box::new(FuzzyTermQuery::new(
                         Term::from_field_text(field, token),
                         1,
                         true,
-                    ));
-                    (
-                        Occur::Should,
-                        Box::new(BoostQuery::new(query, boost)) as Box<dyn Query>,
-                    )
-                })
-                .collect::<Vec<_>>();
-            (
-                Occur::Must,
-                Box::new(BooleanQuery::new(field_clauses)) as Box<dyn Query>,
+                    ))
+                }),
             )
         })
         .collect::<Vec<_>>();
@@ -815,6 +873,22 @@ mod tests {
         .collect::<Vec<_>>();
         ids.sort();
         ids
+    }
+
+    /// Ids of a literal search, best match first.
+    fn ranked(index: &tempfile::TempDir, query: &str) -> Vec<String> {
+        search_hits(
+            index.path(),
+            query,
+            false,
+            false,
+            10,
+            SearchFilters::default(),
+        )
+        .unwrap_or_else(|error| panic!("search {query:?}: {error:#}"))
+        .into_iter()
+        .map(|hit| hit.id)
+        .collect()
     }
 
     #[test]
@@ -942,17 +1016,41 @@ mod tests {
 
     #[cfg(feature = "cjk")]
     #[test]
-    fn unspaced_chinese_matches_as_a_phrase() {
+    fn unspaced_chinese_needs_two_terms_in_any_order_and_ranks_adjacent_terms_first() {
         let index = index_with(&[
-            memory("deploy_flow", "正式環境部署流程與回滾檢查清單"),
             memory("reversed", "流程部署"),
+            memory("apart", "部署前先確認回滾流程"),
+            memory("deploy_flow", "正式環境部署流程與回滾檢查清單"),
+            memory("one_term", "部署檢查清單"),
         ]);
 
-        assert_eq!(search(&index, "部署流程", false, false), ["deploy_flow"]);
+        assert_eq!(
+            search(&index, "部署流程", false, false),
+            ["apart", "deploy_flow", "reversed"]
+        );
+        assert_eq!(ranked(&index, "部署流程")[0], "deploy_flow");
+        // Two terms of a sentence are enough, wherever they occur.
+        assert_eq!(
+            search(&index, "之前決定的部署流程方式", false, false),
+            ["apart", "deploy_flow", "reversed"]
+        );
+        // Separate words still match on their own.
         assert_eq!(
             search(&index, "部署 流程", false, false),
-            ["deploy_flow", "reversed"]
+            ["apart", "deploy_flow", "one_term", "reversed"]
         );
+    }
+
+    #[cfg(feature = "cjk")]
+    #[test]
+    fn latin_words_inside_chinese_text_count_as_its_terms() {
+        let index = index_with(&[
+            memory("db_choice", "使用 SQLite 作為唯一真實來源。Why: 單機部署。"),
+            memory("sqlite_only", "SQLite WAL mode"),
+        ]);
+
+        assert_eq!(search(&index, "SQLite部署", false, false), ["db_choice"]);
+        assert_eq!(search(&index, "部署SQLite", false, false), ["db_choice"]);
     }
 
     #[test]

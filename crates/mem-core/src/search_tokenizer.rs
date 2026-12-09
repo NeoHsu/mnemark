@@ -61,6 +61,21 @@ pub(crate) fn terms(analyzer: &mut TextAnalyzer, text: &str) -> Vec<String> {
     terms
 }
 
+/// Whether `text` holds Chinese or Japanese characters, which are written
+/// without spaces between words: Han ideographs and kana.
+pub(crate) fn written_without_spaces(text: &str) -> bool {
+    text.chars().any(|c| {
+        matches!(
+            c,
+            '\u{3040}'..='\u{30FF}' // Hiragana and Katakana
+                | '\u{3400}'..='\u{4DBF}' // CJK Unified Ideographs Extension A
+                | '\u{4E00}'..='\u{9FFF}' // CJK Unified Ideographs
+                | '\u{F900}'..='\u{FAFF}' // CJK Compatibility Ideographs
+                | '\u{20000}'..='\u{3FFFF}' // ideographs of planes 2 and 3
+        )
+    })
+}
+
 #[cfg(feature = "cjk")]
 #[derive(Clone)]
 struct LinderaTokenizer {
@@ -185,5 +200,15 @@ mod tests {
             searchable_terms("驗證備份、Checksum 與回滾流程"),
             ["驗證", "備份", "checksum", "與", "回", "滾", "流程"]
         );
+    }
+
+    #[test]
+    fn chinese_and_japanese_text_is_written_without_spaces() {
+        for text in ["部署", "SQLite部署", "ひらがな", "カタカナ", "\u{20000}"] {
+            assert!(written_without_spaces(text), "{text}");
+        }
+        for text in ["rust_tests_env", "École", "한국어", "、。", ""] {
+            assert!(!written_without_spaces(text), "{text}");
+        }
     }
 }

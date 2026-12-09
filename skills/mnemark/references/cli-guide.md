@@ -222,7 +222,9 @@ retry the write: inspect SQLite-backed state, run `mem reindex`, then decide
 whether another mutation is needed.
 
 Query text is literal and case-insensitive: `mem query "do NOT use CLI"`
-searches for those four words. Use `--raw-query` only for Tantivy syntax such
+searches for those four words. Chinese written without spaces is split into
+words, and a memory that holds two of them in any order matches, so write the
+query as you would say it. Use `--raw-query` only for Tantivy syntax such
 as `name:no_emoji`; a malformed expression returns `usage`. In
 `--explain-score`, `lexical` is relative to the best row, so `1.0` can mean one
 matched word; `term_coverage` is the share of query terms the memory contains

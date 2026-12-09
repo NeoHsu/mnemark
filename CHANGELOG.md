@@ -167,6 +167,15 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   end in a syntax error. `--raw-query` keeps the Tantivy query syntax, and a
   malformed expression there is now a `usage` error with exit code 2 instead
   of `command_failed`.
+- Chinese or Japanese query text written without spaces now matches term by
+  term instead of as one phrase. `資料庫部署` finds a memory that holds
+  `資料庫` and `部署` anywhere and in any order, where it used to need them
+  side by side, so `重建索引` now finds `索引可重建`. Two terms of such a word
+  are enough, so a sentence matches on its content words, and a memory where
+  all of them stand together ranks first. This applies to `mem query`,
+  `mem prime --focus`, `mem graph query`, and the duplicate check of
+  `mem save`. Identifiers such as `rust_tests_env` still match as phrases,
+  `--fuzzy` is unchanged, and the index needs no rebuild.
 - `mem save` detects a likely duplicate by shared wording instead of shared
   characters. It ignores the `Trigger:` / `Action:` / `Why:` labels, compares
   adjacent word pairs produced by the search analyzer, and holds a save back
