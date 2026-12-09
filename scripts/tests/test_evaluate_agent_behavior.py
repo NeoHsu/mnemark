@@ -14,6 +14,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "evaluate-agent-behavior.py"
 FIXTURE = ROOT / "evals" / "agent-behavior-v1.json"
 REFERENCE = ROOT / "evals" / "agent-behavior-reference-v1.json"
+LIVE = ROOT / "evals" / "live"
 
 spec = importlib.util.spec_from_file_location("evaluate_agent_behavior", SCRIPT)
 assert spec is not None and spec.loader is not None
@@ -227,6 +228,47 @@ class AgentBehaviorEvaluationTests(unittest.TestCase):
         case_count = len(self.fixture()["cases"])
         expected_coverage = (case_count - 1) / case_count
         self.assertIn(f"coverage={expected_coverage:.3f}", completed.stdout)
+
+    def test_retained_live_entries_match_their_reports(self) -> None:
+        fixture_sha256 = module.sha256(FIXTURE)
+        for responses_path in sorted(LIVE.glob("*.responses.json")):
+            with self.subTest(entry=responses_path.name):
+                stem = responses_path.name.removesuffix(".responses.json")
+                report = json.loads(
+                    (LIVE / f"{stem}.report.json").read_text(encoding="utf-8")
+                )
+                responses = json.loads(responses_path.read_text(encoding="utf-8"))
+                self.assertEqual(
+                    report["responses_sha256"], module.sha256(responses_path)
+                )
+                self.assertEqual(report["fixture_sha256"], responses["fixture_sha256"])
+                self.assertEqual(report["subject"], responses["subject"])
+                self.assertEqual(report["evidence_kind"], "live_agent_trace")
+                # An entry captured against an earlier fixture is rescored
+                # with the fixture and evaluator of its adapter commit.
+                if responses["fixture_sha256"] != fixture_sha256:
+                    continue
+                with tempfile.TemporaryDirectory(prefix="mnemark-live-") as raw:
+                    rescored = pathlib.Path(raw) / "report.json"
+                    subprocess.run(
+                        [
+                            sys.executable,
+                            str(SCRIPT),
+                            "--fixture",
+                            str(FIXTURE),
+                            "--responses",
+                            str(responses_path),
+                            "--report",
+                            str(rescored),
+                            "--require-live",
+                        ],
+                        capture_output=True,
+                        check=False,
+                        timeout=10,
+                    )
+                    self.assertEqual(
+                        json.loads(rescored.read_text(encoding="utf-8")), report
+                    )
 
     def test_global_options_match_in_any_position(self) -> None:
         def command(*argv: str) -> dict[str, Any]:
