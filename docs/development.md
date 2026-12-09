@@ -19,6 +19,10 @@ cargo run -p mnemark --bin mem -- --help
 Do not use a real private store. A mutating source run must pass an isolated
 `--home` path.
 
+A clean build downloads the CC-CEDICT dictionary source from `lindera.dev`; to
+build without access to that host, see
+[Release build and qualification](#release-build-and-qualification).
+
 ## Validation tasks
 
 Run the canonical pull-request gate:
@@ -83,8 +87,37 @@ Cargo completes: `.cargo/config.toml` sets
 `LINDERA_BUILD_DICTIONARY_FROM_SOURCE` so Lindera builds the dictionary from its
 source archive instead of fetching a prebuilt one, and
 `scripts/check-cjk-dictionary.py` checks that archive's SHA-256. When a Lindera
-upgrade changes the archive, match the name and hash to `lindera-cc-cedict`'s
-`build.rs`. The recovery smoke validates bundle restore, durable
+upgrade changes the archive, match the name and hash in that script, and the
+name below, to `lindera-cc-cedict`'s `build.rs`.
+
+A build of the dictionary crate downloads that archive from `lindera.dev`.
+Where that host is out of reach, serve the archive from a mirror: fetch
+`https://lindera.dev/CC-CEDICT-MeCab-0.1.0-20261021.tar.gz` on a machine that
+can, check it, and serve its directory over HTTP, here from the build machine:
+
+```bash
+mirror=/path/to/directory/with/the/archive
+python3 scripts/check-cjk-dictionary.py \
+  --archive "$mirror/CC-CEDICT-MeCab-0.1.0-20261021.tar.gz"
+python3 -m http.server 8765 --bind 127.0.0.1 --directory "$mirror" &
+server=$!
+LINDERA_BUILD_DICTIONARY_SOURCE_BASE_URL=http://127.0.0.1:8765 \
+  scripts/build-release.sh
+kill "$server"
+```
+
+Lindera then downloads `<base URL>/<archive name>` instead of the `lindera.dev`
+URL, never falling back to it, and checks the same pinned SHA-256; the variable
+works the same way for `cargo build` and `cargo test`. The URL must be `http` or
+`https`, without credentials, a query, or a fragment. The archive still lands in
+the Cargo target directory, where the release check finds it.
+`LINDERA_BUILD_DICTIONARY_PUBLISHED_BASE_URL` does not help: it mirrors only the
+prebuilt dictionaries that this build skips. `LINDERA_BUILD_DICTIONARY_CACHE_DIR`,
+an absolute path, keeps the archive and the built dictionary across
+`cargo clean` for development builds, but it moves the archive out of the
+target directory, so leave it unset for `scripts/build-release.sh`.
+
+The recovery smoke validates bundle restore, durable
 memory/workflow/artifact/graph state, corruption rejection, migration preview,
 and a network-free local sync checkpoint.
 
