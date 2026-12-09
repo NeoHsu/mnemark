@@ -8,7 +8,7 @@ mem contract
 mem schema list
 mem schema print error-v1
 mem operation list
-mem operation inspect --store-exists -- query "release" --touch
+mem operation inspect -- query "release" --touch
 ```
 
 Published schemas live under [`docs/schemas/`](schemas/) and are embedded in

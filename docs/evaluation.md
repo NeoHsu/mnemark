@@ -63,7 +63,8 @@ cross-agent scenarios for:
 - explicit remember requests, multilingual durable recall, and end-of-work
   batching;
 - missing-store recall and process-level read-only priming/query guards;
-- parsed effect inspection before focused priming or conditional repair;
+- read-only focused priming, and parsed effect inspection before a conditional
+  repair;
 - sync push approval;
 - risky workflow execution and run recording;
 - secret-storage rejection;

@@ -98,14 +98,13 @@ store. They expose the contract implemented by the exact binary on `PATH`:
 mem contract
 mem schema print error-v1
 mem operation inspect -- query "release safety"
-mem operation inspect --store-exists -- sync --push
+mem operation inspect -- sync --push
 ```
 
 `operation inspect` reparses the planned invocation through the same
 command-effect classifier used for lock routing and global `--read-only`.
 Inspect `allowed_in_read_only`, `store_access`, and durable, rebuildable,
-output-file, and network effects. `--store-exists` models conditionals that
-depend on an existing database. The output is evidence about effects, not
+output-file, and network effects. The output is evidence about effects, not
 permission to mutate.
 
 All commands accept global `--json-errors`, `--read-only`, `--lock-timeout`,
@@ -213,10 +212,12 @@ mem supersede old_policy new_policy --expected-version 3 --content "replacement"
 mem delete old_policy --expected-version 4
 ```
 
-Ordinary query and plain prime are read-only. `query --touch`,
-`query --repair-index`, focused prime, and graph-dependent reads can mutate
-telemetry or rebuildable state; inspect and preflight them first. A stale index
-is not silently repaired. If a JSON error reports
+Ordinary query, prime with or without `--focus`, and graph reads are
+read-only; a stale graph projection is built in memory for that call.
+`query --touch` and `query --repair-index` can mutate telemetry or rebuildable
+state; inspect and preflight them first. A stale search index is not silently
+repaired: a focused prime leaves out the memories it would match and says so,
+and a search fails until `mem reindex`. If a JSON error reports
 `index_stale_after_write` with `durable_write_committed: true`, do not blindly
 retry the write: inspect SQLite-backed state, run `mem reindex`, then decide
 whether another mutation is needed.

@@ -10,7 +10,7 @@ mem graph stats
 mem graph explain <node-or-memory-ref> --scope auto
 mem graph path <from> <to> --scope auto --direction any
 mem graph query "<task terms>" --scope auto --depth 2
-mem prime --focus "release safety"
+mem --read-only prime --focus "release safety"
 mem graph export --format json
 mem graph candidates --scope auto --limit 50
 mem graph candidates --scope auto --unlinked
@@ -31,8 +31,11 @@ mem graph review --pending
 - `mem graph query "terms"` expands a scoped, confidence-filtered graph
   neighborhood for task context using lexical, relation, depth, source-trust,
   and memory-confidence scores.
-- `mem prime --focus "terms"` is useful at task start when the normal priming
-  block should include compact relationship context.
+- `mem --read-only prime --focus "terms"` is useful at task start when the
+  normal priming block should include compact relationship context.
+- Graph explain, path, query, export, and `candidates --unlinked`, like a
+  focused prime, only read. When the projection is stale they build it in
+  memory for that call; `mem graph rebuild` persists it.
 - `mem graph stats` is non-mutating. It reports `dirty=true` while the
   projection is stale or missing: memories, semantic edges, workflow runs, or
   the artifact manifest changed after its last build. Run `mem graph rebuild`

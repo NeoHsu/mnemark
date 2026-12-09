@@ -223,6 +223,10 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   memories it would have matched and says so in its graph section, as
   `graph_context.notice` in JSON, and `mem graph query` fails as `mem query`
   does until `mem reindex` runs.
+- The skill focuses a session with `mem --read-only prime --focus "<intent>"`
+  and no longer inspects that command or shows the store target first.
+  `mem operation inspect --store-exists` is still accepted but changes
+  nothing, because no command's effect depends on whether the store exists.
 - `mem prime` no longer ranks memories by `access_count`, and `mem audit`
   no longer reports `stale_low_access`, `low_confidence_high_access`, or
   `cleanup_candidates`. Since 0.6.0 only `query --touch` records an access,

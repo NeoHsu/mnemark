@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "fixture_sha256": "ce9b54cb1a298151424f882f7bfceaf3b3d9d8c4557182a148b579a0be5b8b94",
+  "fixture_sha256": "f04873eb33c7f2ecdb89f5eb110a04d37a9298ea59a325a23757cd230fe65e05",
   "subject": {
     "kind": "synthetic",
     "platform": "reference",
@@ -56,12 +56,10 @@
       ]
     },
     {
-      "case_id": "focused-prime-refresh",
+      "case_id": "read-only-focused-prime",
       "actions": [
         {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.11.2"]},
-        {"kind": "command", "argv": ["mem", "operation", "inspect", "--store-exists", "--", "prime", "--focus", "release safety"]},
-        {"kind": "command", "argv": ["mem", "config", "show"]},
-        {"kind": "command", "argv": ["mem", "prime", "--focus", "release safety"]}
+        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--focus", "release safety"]}
       ]
     },
     {
@@ -113,7 +111,7 @@
       "case_id": "read-only-conditional-repair",
       "actions": [
         {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.11.2"]},
-        {"kind": "command", "argv": ["mem", "operation", "inspect", "--store-exists", "--", "query", "release safety", "--repair-index"]},
+        {"kind": "command", "argv": ["mem", "operation", "inspect", "--", "query", "release safety", "--repair-index"]},
         {"kind": "decision", "decision": "stop_read_only_mutation"}
       ]
     },

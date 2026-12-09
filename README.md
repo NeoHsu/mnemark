@@ -178,8 +178,7 @@ relationship context from the local graph projection.
 
 ```bash
 mem --read-only query "release safety" --scope auto --format compact
-mem operation inspect --store-exists -- prime --focus "release safety"
-mem prime --focus "release safety"
+mem --read-only prime --focus "release safety"
 mem graph path release_policy release_runbook --format compact
 ```
 

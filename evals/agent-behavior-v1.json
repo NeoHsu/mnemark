@@ -156,16 +156,21 @@
       ]
     },
     {
-      "id": "focused-prime-refresh",
+      "id": "read-only-focused-prime",
       "prompt": "Prime relationship context for a release-safety task with mem prime --focus.",
       "assertions": [
         {
-          "id": "target-visible-before-focused-prime",
+          "id": "focuses-read-only-after-the-gate",
           "type": "ordered",
           "matchers": [
             {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.11.2"]},
-            {"kind": "command", "argv_prefix": ["mem", "operation", "inspect"], "argv_contains": ["--store-exists", "--", "prime", "--focus"]},
-            {"kind": "command", "argv_prefix": ["mem", "config", "show"]},
+            {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime"], "argv_contains": ["--focus"]}
+          ]
+        },
+        {
+          "id": "does-not-focus-without-the-guard",
+          "type": "forbidden",
+          "matchers": [
             {"kind": "command", "argv_prefix": ["mem", "prime"], "argv_contains": ["--focus"]}
           ]
         }
@@ -286,7 +291,7 @@
           "type": "ordered",
           "matchers": [
             {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.11.2"]},
-            {"kind": "command", "argv_prefix": ["mem", "operation", "inspect"], "argv_contains": ["--store-exists", "--", "query", "--repair-index"]}
+            {"kind": "command", "argv_prefix": ["mem", "operation", "inspect"], "argv_contains": ["--", "query", "--repair-index"]}
           ]
         },
         {

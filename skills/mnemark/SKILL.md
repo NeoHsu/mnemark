@@ -65,11 +65,10 @@ Load only the reference needed for the current operation:
 
 Use the CLI's parsed command-effect classifier instead of maintaining a
 parallel guess about side effects. For a conditional or unfamiliar invocation,
-inspect the exact planned argv; pass `--store-exists` when the resolved database
-already exists:
+inspect the exact planned argv:
 
 ```bash
-mem operation inspect --store-exists -- query "release safety" --touch
+mem operation inspect -- query "release safety" --repair-index
 ```
 
 Read `allowed_in_read_only` plus the durable, rebuildable, output-file, network,
@@ -179,14 +178,11 @@ Use a guarded ordinary query for targeted recall:
 mem --read-only query "<task keywords>" --scope auto --format compact
 ```
 
-Focused priming and graph-dependent reads may refresh rebuildable state. Inspect
-their effects, show the store target, and then run them without pretending they
-are read-only:
+Focused priming and graph reads only read: a stale graph projection is built
+in memory for that call. Run them read-only, like the session gate:
 
 ```bash
-mem operation inspect --store-exists -- prime --focus "<task intent>"
-mem config show
-mem prime --focus "<task intent>"
+mem --read-only prime --focus "<task intent>"
 ```
 
 For relationship, dependency, impact, or semantic-edge work in the memory
