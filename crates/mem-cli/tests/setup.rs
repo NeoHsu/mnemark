@@ -1,6 +1,6 @@
 use std::fs;
 
-use crate::support::{TestRepo, temp_path};
+use crate::support::{TestRepo, TestRuntimeStore, temp_path};
 
 #[test]
 fn setup_agent_policy_subcommand_is_removed() {
@@ -87,7 +87,7 @@ fn setup_claude_code_wires_policy_skill_and_hook() {
         .as_str()
         .expect("hook command");
     assert!(command.contains(&format!(
-        "mem --json-errors contract --skill-version {}",
+        "mem contract --skill-version {} 2>&1 >/dev/null",
         env!("CARGO_PKG_VERSION")
     )));
     assert!(command.contains("mem --read-only prime 2>&1"));
@@ -225,7 +225,7 @@ fn setup_claude_code_upgrades_silent_prime_hook() {
         .as_str()
         .expect("command");
     assert!(command.contains(&format!(
-        "mem --json-errors contract --skill-version {}",
+        "mem contract --skill-version {} 2>&1 >/dev/null",
         env!("CARGO_PKG_VERSION")
     )));
     assert!(command.contains("mem --read-only prime"));
@@ -560,6 +560,132 @@ fn setup_updates_policy_and_hook_that_pin_another_release() {
     let result: serde_json::Value = serde_json::from_str(&output).expect("setup json");
     assert_eq!(result["policy"]["status"], "already_present");
     assert_eq!(result["session_hook"]["status"], "already_present");
+
+    fs::remove_dir_all(base).ok();
+}
+
+/// The session hook that 0.10.0 through 0.11.x installed, pinning 0.10.1.
+const STDERR_GATE_HOOK_0_10_1: &str = r#"mem --json-errors contract --skill-version 0.10.1 >/dev/null && mem --read-only prime 2>&1 || { status=$?; printf '\n[mnemark unavailable: compatibility or read-only prime failed with exit %s; continue without memory reads or writes]\n' "$status"; }"#;
+
+#[test]
+fn setup_and_doctor_recognize_the_hook_that_0_11_installed() {
+    let store = TestRuntimeStore::new("setup-stderr-gate-hook");
+    store.run(&["init"]);
+    let base = temp_path("setup-stderr-gate-hook-base");
+    fs::create_dir_all(base.join(".claude")).expect("claude dir");
+    let base_str = base.to_str().expect("base");
+    let settings_path = base.join(".claude/settings.json");
+    let seeded = serde_json::json!({
+        "hooks": {"SessionStart": [{"hooks": [{
+            "type": "command",
+            "command": STDERR_GATE_HOOK_0_10_1,
+            "timeout": 15
+        }]}]}
+    });
+    fs::write(&settings_path, seeded.to_string()).expect("seed settings");
+
+    let report: serde_json::Value = serde_json::from_str(&store.run(&[
+        "doctor",
+        "--platform",
+        "claude-code",
+        "--base-dir",
+        base_str,
+    ]))
+    .expect("doctor json");
+    let hook = report["checks"]
+        .as_array()
+        .expect("checks")
+        .iter()
+        .find(|check| check["id"] == "claude-code.session_hook")
+        .expect("session hook check");
+    assert_eq!(hook["status"], "warn", "{hook}");
+    assert!(
+        hook["detail"]
+            .as_str()
+            .expect("detail")
+            .contains("for mem 0.10.1"),
+        "{hook}"
+    );
+
+    let result: serde_json::Value = serde_json::from_str(&store.run(&[
+        "setup",
+        "claude-code",
+        "--base-dir",
+        base_str,
+        "--no-skill",
+    ]))
+    .expect("setup json");
+    assert_eq!(result["session_hook"]["status"], "upgraded");
+    assert_eq!(result["session_hook"]["previous_version"], "0.10.1");
+    let settings: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&settings_path).expect("settings"))
+            .expect("settings json");
+    let entries = settings["hooks"]["SessionStart"]
+        .as_array()
+        .expect("SessionStart entries");
+    assert_eq!(entries.len(), 1, "{settings}");
+    let command = entries[0]["hooks"][0]["command"]
+        .as_str()
+        .expect("hook command");
+    assert!(
+        command.starts_with(&format!(
+            "mem contract --skill-version {} 2>&1 >/dev/null && ",
+            env!("CARGO_PKG_VERSION")
+        )),
+        "{command}"
+    );
+
+    fs::remove_dir_all(base).ok();
+}
+
+/// Claude Code adds the plain-text stdout of a SessionStart hook to the
+/// model's context and never shows it stderr from a hook that exits 0.
+#[cfg(unix)]
+#[test]
+fn claude_hook_puts_why_memory_is_unavailable_on_stdout() {
+    let store = TestRuntimeStore::new("setup-hook-gate-reason");
+    store.run(&["init"]);
+    let base = temp_path("setup-hook-gate-reason-base");
+    fs::create_dir_all(&base).expect("base dir");
+    store.run(&[
+        "setup",
+        "claude-code",
+        "--base-dir",
+        base.to_str().expect("base"),
+        "--no-skill",
+    ]);
+    let settings: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(base.join(".claude/settings.json")).expect("settings"),
+    )
+    .expect("settings json");
+    let command = settings["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        .as_str()
+        .expect("hook command")
+        .to_owned();
+    let run_hook = |script: &str| {
+        let output = store.shell(script);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).expect("utf8 stdout")
+    };
+
+    let primed = run_hook(&command);
+    assert!(primed.starts_with("=== mnemark context"), "{primed}");
+
+    let current = format!("--skill-version {}", env!("CARGO_PKG_VERSION"));
+    let older_skill = run_hook(&command.replace(&current, "--skill-version 0.0.1"));
+    assert!(
+        older_skill.starts_with("Error: mnemark skill 0.0.1 is older than mem"),
+        "{older_skill}"
+    );
+    assert!(older_skill.contains("mem setup"), "{older_skill}");
+    assert!(
+        older_skill.contains("[mnemark unavailable: compatibility or read-only prime failed"),
+        "{older_skill}"
+    );
+    assert!(
+        !older_skill.contains("BEGIN MNEMARK PRIOR DATA"),
+        "{older_skill}"
+    );
 
     fs::remove_dir_all(base).ok();
 }

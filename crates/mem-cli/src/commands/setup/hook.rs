@@ -3,9 +3,22 @@ use super::versioned::{is_release_version, split_at_version};
 
 pub(crate) const LEGACY_SILENT_HOOK_COMMAND: &str = "mem prime 2>/dev/null || true";
 pub(crate) const LEGACY_HOOK_COMMAND: &str = "mem prime 2>&1 || { status=$?; printf '\\n[mnemark unavailable: mem prime failed with exit %s; continue without memory reads or writes]\\n' \"$status\"; }";
+
+/// Claude Code adds the plain-text stdout of a SessionStart hook to the
+/// model's context, but never its stderr when the hook exits 0, and it drops
+/// stdout that it fails to parse as JSON. So the compatibility gate writes its
+/// report to /dev/null and its error, as text, to stdout: the model then sees
+/// why memory is unavailable, such as a skill that is older than `mem`.
 pub(crate) const HOOK_COMMAND: &str = concat!(
-    "mem --json-errors contract --skill-version ",
+    "mem contract --skill-version ",
     env!("CARGO_PKG_VERSION"),
+    " 2>&1 >/dev/null && mem --read-only prime 2>&1 || { status=$?; printf '\\n[mnemark unavailable: compatibility or read-only prime failed with exit %s; continue without memory reads or writes]\\n' \"$status\"; }",
+);
+
+/// The text around the pinned version in the hook of 0.10.0 through 0.11.x,
+/// whose gate wrote its error to stderr, where the model never saw it.
+const STDERR_GATE_HOOK: (&str, &str) = (
+    "mem --json-errors contract --skill-version ",
     " >/dev/null && mem --read-only prime 2>&1 || { status=$?; printf '\\n[mnemark unavailable: compatibility or read-only prime failed with exit %s; continue without memory reads or writes]\\n' \"$status\"; }",
 );
 
@@ -13,12 +26,13 @@ pub(crate) fn is_legacy_hook_command(command: &str) -> bool {
     matches!(command, LEGACY_SILENT_HOOK_COMMAND | LEGACY_HOOK_COMMAND)
 }
 
-/// The skill version that the managed hook command of any release pins. The
-/// command differs between releases only in that version.
+/// The skill version that the managed hook command of a release since 0.10.0
+/// pins. Commands of one format differ only in that version.
 pub(crate) fn managed_hook_version(command: &str) -> Option<&str> {
-    let (head, tail) = split_at_version(HOOK_COMMAND);
-    let version = command.strip_prefix(head)?.strip_suffix(tail)?;
-    is_release_version(version).then_some(version)
+    [split_at_version(HOOK_COMMAND), STDERR_GATE_HOOK]
+        .into_iter()
+        .find_map(|(head, tail)| command.strip_prefix(head)?.strip_suffix(tail))
+        .filter(|version| is_release_version(version))
 }
 
 pub(crate) fn is_custom_prime_hook(command: &str) -> bool {
@@ -152,15 +166,28 @@ mod tests {
     fn recognizes_the_managed_hook_of_any_release() {
         assert_eq!(HOOK_COMMAND.matches(RELEASE_VERSION).count(), 1);
         assert_eq!(managed_hook_version(HOOK_COMMAND), Some(RELEASE_VERSION));
-        let previous = HOOK_COMMAND.replace(RELEASE_VERSION, "0.10.1");
-        assert_eq!(managed_hook_version(&previous), Some("0.10.1"));
+        let previous = HOOK_COMMAND.replace(RELEASE_VERSION, "0.12.0");
+        assert_eq!(managed_hook_version(&previous), Some("0.12.0"));
+        let (head, tail) = STDERR_GATE_HOOK;
+        let stderr_gate = format!("{head}0.11.2{tail}");
+        assert_eq!(managed_hook_version(&stderr_gate), Some("0.11.2"));
         for command in [
             format!("{previous}; echo primed"),
+            format!("{stderr_gate}; echo primed"),
             HOOK_COMMAND.replace(RELEASE_VERSION, "latest"),
+            format!("{head}latest{tail}"),
             LEGACY_HOOK_COMMAND.to_owned(),
             "mem --read-only prime".to_owned(),
         ] {
             assert_eq!(managed_hook_version(&command), None, "{command}");
         }
+    }
+
+    #[test]
+    fn the_gate_sends_its_error_where_the_model_reads() {
+        let (gate, _) = HOOK_COMMAND.split_once(" && ").expect("gate before prime");
+        assert!(gate.ends_with(" 2>&1 >/dev/null"), "{gate}");
+        // JSON on stdout that is not hook output would be dropped.
+        assert!(!gate.contains("--json-errors"), "{gate}");
     }
 }

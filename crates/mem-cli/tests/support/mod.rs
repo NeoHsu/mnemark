@@ -146,6 +146,30 @@ impl TestRuntimeStore {
         command
     }
 
+    /// Run `script` with `sh -c` the way a session hook runs: the installed
+    /// binary comes first on `PATH`, and this store is its home.
+    #[cfg(unix)]
+    pub fn shell(&self, script: &str) -> Output {
+        let install_dir = self.mem.parent().expect("install dir");
+        let path = format!(
+            "{}:{}",
+            install_dir.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let mut command = Command::new("sh");
+        command
+            .arg("-c")
+            .arg(script)
+            .current_dir(&self.run_dir)
+            .env("PATH", path)
+            .env("MNEMARK_HOME", &self.home)
+            .env_remove("MNEMARK_LOCK_TIMEOUT");
+        for key in READ_ONLY_ENV {
+            command.env_remove(key);
+        }
+        command.output().expect("run sh")
+    }
+
     pub fn run_fail(&self, args: &[&str]) -> String {
         let output = run_installed_mem(&self.mem, &self.run_dir, &self.home, args);
         assert!(

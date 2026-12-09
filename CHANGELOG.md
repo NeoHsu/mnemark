@@ -229,6 +229,15 @@ All notable changes to mnemark are documented here.
   yet. The check now reports the index as not checked and points to the
   migration, which rebuilds the index; on a schema newer than the binary, it
   points to a newer binary.
+- Fixed the Claude Code session hook hiding why memory was unavailable. Its
+  compatibility gate wrote the reason, such as a skill older than `mem`, to
+  stderr, which Claude Code never shows the model from a hook that exits 0, so
+  an agent saw only `[mnemark unavailable ...]`. The hook now runs
+  `mem contract --skill-version <version>` with its stderr sent to stdout and
+  its stdout to `/dev/null`, so the error reaches the session as text ahead of
+  that line. `mem setup claude-code` replaces the hook that 0.10.0 through
+  0.11.x installed, and `mem doctor` reports that hook as one of an earlier
+  release.
 
 ## [0.11.2] - 2026-12-08
 

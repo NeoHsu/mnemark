@@ -130,7 +130,10 @@ mem --read-only prime
 ```
 
 A compatibility or prime failure is reported once; agents continue with memory
-unavailable and must not initialize, migrate, read, or write the store.
+unavailable and must not initialize, migrate, read, or write the store. The
+Claude Code hook runs the same check with plain-text errors and puts the error
+that stopped it, such as a skill older than `mem`, into the session context
+ahead of its `[mnemark unavailable ...]` line.
 
 ## Configure private Git sync
 
