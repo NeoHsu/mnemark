@@ -59,31 +59,43 @@ The CLI, Cargo packages, lockfile, bundled skill, compatibility manifest,
 schema fixture, behavior traces, tagged install docs, and release tag share
 exact SemVer.
 
-Unless a session hook already injected context after running the same checks, an
-installed skill starts with:
+Unless a session hook already injected context after running the same gate,
+the installed policy and skill start a session, and resume one from a summary,
+with:
 
 ```bash
-mem --json-errors contract --skill-version 0.11.2
-mem --read-only prime
+mem --read-only prime --skill-version 0.11.2
 ```
 
 The gate accepts the skill of this release and of every earlier patch of the
 same minor release, because a patch release keeps the contracts that those
 skills rely on: a `0.12.3` binary accepts skills, policy blocks, and session
-hooks that pin `0.12.0` through `0.12.3`, and reports that range as
-`skill_compatibility.accepted_skill_versions`. Upgrading `mem` to a later patch
-therefore does not require rerunning `mem setup`, and `mem doctor` reports such
-wiring as `ok`; setup still refreshes the installed skill text. A skill from a
-later patch or another minor release, or any pre-release, must match exactly.
+hooks that pin `0.12.0` through `0.12.3`, and `mem contract --skill-version`
+reports that range as `skill_compatibility.accepted_skill_versions`. Upgrading
+`mem` to a later patch therefore does not require rerunning `mem setup`, and
+`mem doctor` reports such wiring as `ok`; setup still refreshes the installed
+skill text. A skill from a later patch or another minor release, or any
+pre-release, must match exactly.
 
 A mismatch exits 2 with `code: version_mismatch` before configuration or store
 data is read, and its `recommended_action` addresses the older side. When the
 skill, policy, or hook pins an older release, `update_command` is
 `mem setup <platform>`, which is preferred because the binary embeds the
-matching skill and setup replaces the policy version 6 block and guarded session
-wiring that an earlier release installed. When `mem` is older than the skill,
-`update_command` is null: upgrade `mem`, or restart the agent if `PATH` still
-resolves the older binary, rather than installing an older skill.
+matching skill and setup replaces the policy block and session hook that an
+earlier release installed, including the policy version 6 blocks of 0.10 and
+0.11. When `mem` is older than the skill, `update_command` is null: upgrade
+`mem`, or restart the agent if `PATH` still resolves the older binary, rather
+than installing an older skill.
+
+After the version, the gate checks the store: it fails with `not_found` (exit
+4) when the resolved root holds no store and with `compatibility` (exit 2)
+when `mem` cannot read the schema as it is. Each failure prints no context and
+names its fix, listed in [JSON Contracts](json-schemas.md#errors-and-exit-codes),
+and every one sets `details.requires_approval: true`.
+`mem contract --skill-version <VERSION>` runs the version check alone, without
+reading configuration or a store, so an install can be checked before a store
+exists and the policy blocks and hooks of earlier releases still report a
+mismatch.
 
 ## Persisted-data compatibility
 

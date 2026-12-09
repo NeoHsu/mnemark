@@ -383,11 +383,11 @@ must supply conversation history independently.
 
 Install binaries from the checksummed assets on the matching GitHub release;
 do not pipe unverified network content into a shell. Install the skill from the
-same exact tag and rerun the session gate:
+same exact tag and check that `mem` accepts it, which needs no store:
 
 ```bash
 npx skills add https://github.com/NeoHsu/mnemark/tree/v0.11.2 --skill mnemark
-mem --read-only prime --skill-version 0.11.2
+mem --json-errors contract --skill-version 0.11.2
 mem --version
 ```
 

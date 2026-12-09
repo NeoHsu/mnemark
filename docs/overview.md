@@ -25,8 +25,8 @@ Four layers participate: you, the coding agent (wired by `mem setup`), the
  |  CODING AGENT   Claude Code / Codex / pi / Gemini / opencode      |
  |                                                                   |
  |  `mem setup <platform>` wires up to 3 user-level layers:          |
- |    [1] policy block  -> contract first; process-read-only prime    |
- |    [2] session hook  -> same gates where native hooks exist        |
+ |    [1] policy block  -> read-only prime gate before first reply   |
+ |    [2] session hook  -> same gate where native hooks exist        |
  |    [3] shared skill  -> supported platforms use                   |
  |          ~/.agents/skills/mnemark directly or through links       |
  +-------------------------------------------------------------------+
@@ -59,18 +59,17 @@ Store discovery order is runtime-only for every command: `--home` -> `MNEMARK_HO
 What a normal coding session looks like once mnemark is wired in.
 
 ```text
-  session start
+  session start, or continuation from a summary
        |
-       +-- context block already injected by guarded hook? -- yes --> use it
+       +-- context block already injected by the hook? -- yes --> use it
        |
        no
        v
-  [ mem contract --skill-version <exact> ]
-       |
-       v
-  [ mem --read-only prime ]  budget-capped
-       |                     loads user / feedback / preference / project
-       |                     plus workflow names
+  [ mem --read-only prime --skill-version <exact> ]  budget-capped
+       |    checks skill version, store, schema; on failure prints the
+       |    cause and fix, and the agent continues without memory
+       |    loads user / feedback / preference / project
+       |    plus workflow names
        v
   agent now holds durable "prior knowledge" in context
        |

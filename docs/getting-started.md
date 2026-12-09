@@ -118,24 +118,30 @@ prose but do not expose a supported skill directory.
 
 After upgrading `mem`, rerun setup for every platform you wired. It replaces
 the skill and updates the version that the policy block and the Claude Code
-hook pin; until then, their compatibility check fails and agents continue
-without memory. A release that changes the store schema also needs
+hook pin; until then, their session gate reports the older skill and agents
+continue without memory. A release that changes the store schema also needs
 `mem migrate --dry-run`, then `mem migrate`; see
 [Upgrade and rollback](production.md#upgrade-and-rollback).
 
-The installed policy and Claude Code hook enforce this session sequence unless
-a delimited context block was already injected:
+The installed policy has the agent run one command before its first reply in
+a session, and again when the conversation continues from a summary, unless a
+delimited context block was already injected. The Claude Code hook runs the
+same command:
 
 ```bash
-mem --json-errors contract --skill-version 0.11.2
-mem --read-only prime
+mem --read-only prime --skill-version 0.11.2
 ```
 
-A compatibility or prime failure is reported once; agents continue with memory
-unavailable and must not initialize, migrate, read, or write the store. The
-Claude Code hook runs the same check with plain-text errors and puts the error
-that stopped it, such as a skill older than `mem`, into the session context
-ahead of its `[mnemark unavailable ...]` line.
+This session gate checks that `mem` accepts the skill, that the store exists,
+and that `mem` reads its schema, then prints the context. A failure prints no
+context, and its error names the cause and the fix: `mem setup <platform>` for
+a skill older than `mem`, an upgrade for a `mem` older than the skill,
+`mem config show` to check the resolved root when there is no store, and
+`mem migrate --dry-run` for an older schema. The agent shows the message once,
+continues with memory unavailable, and runs the fix only once the user approves
+it; it never initializes or migrates a store on its own. The Claude Code hook
+puts the same message into the session context ahead of its
+`[mnemark unavailable ...]` line.
 
 ## Configure private Git sync
 
@@ -157,7 +163,8 @@ Pass `--push` only after explicit approval.
 ## Manual skill installation
 
 `mem setup <platform>` is preferred because it installs the exact embedded
-skill. An equivalent exact-version manual install is:
+skill. An equivalent exact-version manual install, followed by a check that
+`mem` accepts the skill, is:
 
 ```bash
 npx skills add https://github.com/NeoHsu/mnemark/tree/v0.11.2 --skill mnemark

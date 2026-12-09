@@ -72,9 +72,10 @@ mem doctor --platform pi
 ```
 
 Replace `pi` with `claude-code`, `codex`, `gemini-cli`, or `opencode` only for a
-platform you use. Agent policy and Claude Code's session hook enforce the same
-session sequence: exact compatibility check, process-level read-only priming,
-and fail-closed continuation without memory when either gate fails.
+platform you use. Agent policy and Claude Code's session hook run the same
+session gate: one process-level read-only prime that first checks the skill
+version, the store, and its schema, and fails closed, without memory, when a
+check fails.
 
 ### Upgrade
 
@@ -139,13 +140,19 @@ not initialize or migrate a store.
 
 ## Everyday agent loop
 
-Unless a session hook already injected a delimited mnemark context block, the
-first two memory invocations are:
+Before its first reply in a session, and again when the conversation continues
+from a summary, an agent runs one command, unless a session hook already
+injected a delimited mnemark context block:
 
 ```bash
-mem --json-errors contract --skill-version 0.11.2
-mem --read-only prime
+mem --read-only prime --skill-version 0.11.2
 ```
+
+This session gate checks that `mem` accepts the skill, that the store exists,
+and that `mem` reads its schema, then prints the context. When a check fails,
+it prints no context, and its error names the cause and the fix: the agent
+shows the message, continues without memory, and runs the fix only once the
+user approves it.
 
 Then:
 
@@ -259,10 +266,11 @@ See [Compatibility](docs/compatibility.md) and
 
 ## Agent skill
 
-The CLI and bundled skill use exact release lockstep. The compatibility gate
-also accepts a skill from an earlier patch of the same minor release, so a
-patch upgrade of `mem` keeps installed agent wiring working. For an
-exact-version manual install:
+The CLI and bundled skill use exact release lockstep. The session gate also
+accepts a skill from an earlier patch of the same minor release, so a patch
+upgrade of `mem` keeps installed agent wiring working. For an exact-version
+manual install, install the skill from its release tag and check that `mem`
+accepts it, which needs no store:
 
 ```bash
 npx skills add https://github.com/NeoHsu/mnemark/tree/v0.11.2 --skill mnemark

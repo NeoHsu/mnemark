@@ -49,9 +49,10 @@ implicitly, for any command. Use `mem config show` as the pre-write target
 verification gate.
 
 Plain `mem prime` and ordinary `mem query` are logically read-only. Installed
-agent policy and the managed session hook additionally run the exact CLI/skill
-compatibility gate and invoke plain priming as `mem --read-only prime`, making
-the effect boundary process-enforced. Query only records access when `--touch`
+agent policy and the managed session hook run the session gate,
+`mem --read-only prime --skill-version <version>`, which first checks CLI/skill
+compatibility, the store, and its schema, and makes the effect boundary
+process-enforced. Query only records access when `--touch`
 is explicit and never repairs a stale index unless `--repair-index` is explicit.
 `mem prime --focus ...`, graph explain/path/query/
 export, `graph candidates --unlinked`, and workflow graph-context reads take the

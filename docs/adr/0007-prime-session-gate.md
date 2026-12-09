@@ -1,6 +1,6 @@
 # ADR 0007: Prime as the agent session gate
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-09
 
 ## Context
@@ -71,7 +71,9 @@ That path has three gaps:
   hook JSON rather than as context. Each message names what failed, which side
   is older where that applies, and the fix, as the `mem contract` mismatch
   messages already do; the schema and missing-store messages are rewritten to
-  that standard. Tools that need the fields pass `--json-errors` themselves.
+  that standard. Every command shares those messages and their details, since
+  they come from the same store check. Tools that need the fields pass
+  `--json-errors` themselves.
 
 - Authority stays in the policy, not in error text. Policy version 7 replaces
   the session lines with:
@@ -96,12 +98,15 @@ That path has three gaps:
 
   The hook stays a Claude Code accelerator; the policy remains the contract.
 - `mem contract --skill-version <version>` keeps working, so policy version 6
-  blocks and the hooks of 0.10 through 0.12 still run and report that setup is
+  blocks and the hooks of 0.10 and 0.11 still run and report that setup is
   due. `mem setup` replaces version 6 blocks of any release with version 7 and
-  recognizes both earlier hook forms.
+  recognizes the hook form of those releases. Without a store, the contract
+  also remains the way to check a manual skill install.
 - The session-start evals assert one first command, prime with
   `--skill-version`, and use first prompts that do not mention memory. A case
-  that continues from a summary checks that the agent primes again.
+  that continues from a summary checks that the agent primes again, and a case
+  whose gate fails checks that the agent reports it and runs no fix that the
+  user has not approved.
 
 ## Alternatives considered
 
@@ -148,8 +153,10 @@ That path has three gaps:
 
 ## Rollout
 
-- Target 0.13, with policy version 7, so the policy text changes once. 0.12
-  ships the hook that sends the contract error to stdout.
+- Ships in 0.12 with policy version 7. Upgrading to 0.12 already requires
+  `mem setup <platform>` on every platform, so the policy and the hook change
+  in the same step, and the interim hook that sent the contract error to
+  stdout never ships.
 - Capturing live traces at the `mem` boundary is a separate decision: an opt-in
   log of subcommands and flag names, without values, would serve every
   platform alike.
