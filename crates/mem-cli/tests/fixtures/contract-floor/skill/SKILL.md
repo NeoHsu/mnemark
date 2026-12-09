@@ -93,9 +93,11 @@ rebuildable indexes, graph projections, agent wiring, or an output file:
 
 1. **Store preflight:** run `mem config show` and inspect `root` and
    `store_source`. Stop if they do not identify the intended runtime store.
-2. **Agent wiring preflight:** run the exact setup command with `--dry-run`
-   first; config output does not verify policy, skill, or hook paths.
-3. **Sync preflight:** run `mem sync --dry-run` first. Normal sync may create a
+2. **Agent wiring preflight:** before `mem setup`, run the exact setup
+   command with `--dry-run` first; config output does not verify policy, skill,
+   or hook paths.
+3. **Sync preflight:** before `mem sync`, run `mem sync --dry-run` first. Other
+   writes neither need it nor stop when it fails. Normal sync may create a
    local checkpoint and fetch/merge when a remote exists, but never pushes by
    default. Pass `--push` only after the user sees the dry-run result and
    approves the push, even if they asked for it.
