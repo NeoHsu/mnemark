@@ -180,7 +180,7 @@ fn doctor_reports_sqlite_integrity_failure() {
 }
 
 #[test]
-fn doctor_warns_when_v6_policy_content_has_drifted() {
+fn doctor_warns_when_v7_policy_content_has_drifted() {
     let store = TestRuntimeStore::new("doctor-policy-drift");
     store.run(&["init"]);
     let base = temp_path("doctor-policy-drift-base");
@@ -208,7 +208,7 @@ fn doctor_warns_when_v6_policy_content_has_drifted() {
         policy["detail"]
             .as_str()
             .expect("detail")
-            .contains("drifted v6 policy")
+            .contains("drifted v7 policy")
     );
 
     fs::remove_dir_all(base).ok();
@@ -254,7 +254,7 @@ fn doctor_warns_when_prime_hook_lacks_session_gates() {
         hook["detail"]
             .as_str()
             .expect("detail")
-            .contains("lacks compatibility-first read-only priming")
+            .contains("lacks the read-only prime gate")
     );
 
     fs::remove_dir_all(base).ok();

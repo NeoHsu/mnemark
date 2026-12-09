@@ -2,9 +2,10 @@ use super::super::*;
 use super::report::check;
 use crate::commands::setup::{
     HOOK_COMMAND, POLICY_MARKER_V2, POLICY_MARKER_V3, POLICY_MARKER_V4, POLICY_MARKER_V5,
-    POLICY_MARKER_V6, PlatformSpec, RELEASE_VERSION, has_current_policy, has_v4_policy,
-    has_v5_policy, is_custom_prime_hook, is_legacy_hook_command, managed_hook_version,
-    other_release_policy_version, release_accepts, skill_files_current, skill_link_points_to,
+    POLICY_MARKER_V6, POLICY_MARKER_V7, PlatformSpec, RELEASE_VERSION, has_current_policy,
+    has_v4_policy, has_v5_policy, is_custom_prime_hook, is_legacy_hook_command,
+    managed_hook_version, other_release_policy_version, release_accepts, skill_files_current,
+    skill_link_points_to, v6_policy_version,
 };
 
 /// The mnemark SessionStart hook found in Claude Code settings.
@@ -59,7 +60,7 @@ pub(super) fn check_platform(
         Ok(content) if has_current_policy(content) => checks.push(check(
             format!("{prefix}.policy"),
             "ok",
-            format!("v6 policy in {}", instructions.display()),
+            format!("v7 policy in {}", instructions.display()),
             None,
         )),
         Ok(content) if let Some(version) = other_release_policy_version(content) => {
@@ -68,7 +69,7 @@ pub(super) fn check_platform(
                     format!("{prefix}.policy"),
                     "ok",
                     format!(
-                        "v6 policy for mem {version}, which mem {RELEASE_VERSION} accepts, in {}",
+                        "v7 policy for mem {version}, which mem {RELEASE_VERSION} accepts, in {}",
                         instructions.display()
                     ),
                     None,
@@ -78,13 +79,28 @@ pub(super) fn check_platform(
                     format!("{prefix}.policy"),
                     "warn",
                     format!(
-                        "v6 policy for mem {version}, not {RELEASE_VERSION}, in {}",
+                        "v7 policy for mem {version}, not {RELEASE_VERSION}, in {}",
                         instructions.display()
                     ),
                     Some("run `mem setup <platform>` to update the policy block"),
                 )
             })
         }
+        Ok(content) if content.contains(POLICY_MARKER_V7) => checks.push(check(
+            format!("{prefix}.policy"),
+            "warn",
+            format!("drifted v7 policy in {}", instructions.display()),
+            Some("replace the managed block with the policy from `mem setup <platform> --dry-run`"),
+        )),
+        Ok(content) if let Some(version) = v6_policy_version(content) => checks.push(check(
+            format!("{prefix}.policy"),
+            "warn",
+            format!(
+                "v6 policy for mem {version}, which runs `mem contract` before prime, in {}",
+                instructions.display()
+            ),
+            Some("run `mem setup <platform>` to upgrade the policy block to v7"),
+        )),
         Ok(content) if content.contains(POLICY_MARKER_V6) => checks.push(check(
             format!("{prefix}.policy"),
             "warn",
@@ -95,7 +111,7 @@ pub(super) fn check_platform(
             format!("{prefix}.policy"),
             "warn",
             format!("v5 policy in {}", instructions.display()),
-            Some("run `mem setup <platform>` to upgrade the policy block to v6"),
+            Some("run `mem setup <platform>` to upgrade the policy block to v7"),
         )),
         Ok(content) if content.contains(POLICY_MARKER_V5) => checks.push(check(
             format!("{prefix}.policy"),
@@ -107,7 +123,7 @@ pub(super) fn check_platform(
             format!("{prefix}.policy"),
             "warn",
             format!("v4 policy in {}", instructions.display()),
-            Some("run `mem setup <platform>` to upgrade the policy block to v6"),
+            Some("run `mem setup <platform>` to upgrade the policy block to v7"),
         )),
         Ok(content) if content.contains(POLICY_MARKER_V4) => checks.push(check(
             format!("{prefix}.policy"),
@@ -119,19 +135,19 @@ pub(super) fn check_platform(
             format!("{prefix}.policy"),
             "warn",
             format!("v3 policy in {}", instructions.display()),
-            Some("run `mem setup <platform>` to upgrade the policy block to v6"),
+            Some("run `mem setup <platform>` to upgrade the policy block to v7"),
         )),
         Ok(content) if content.contains(POLICY_MARKER_V2) => checks.push(check(
             format!("{prefix}.policy"),
             "warn",
             format!("v2 policy in {}", instructions.display()),
-            Some("run `mem setup <platform>` to upgrade the policy block to v6"),
+            Some("run `mem setup <platform>` to upgrade the policy block to v7"),
         )),
         Ok(content) if content.contains("mnemark memory policy") => checks.push(check(
             format!("{prefix}.policy"),
             "warn",
             format!("legacy policy block in {}", instructions.display()),
-            Some("run `mem setup <platform>` and replace the old block with v6"),
+            Some("run `mem setup <platform>` and replace the old block with v7"),
         )),
         Ok(_) => checks.push(check(
             format!("{prefix}.policy"),
@@ -279,7 +295,7 @@ pub(super) fn check_platform(
                 format!("{prefix}.session_hook"),
                 "warn",
                 format!(
-                    "legacy SessionStart hook lacks compatibility-first read-only priming in {}",
+                    "legacy SessionStart hook lacks the read-only prime gate in {}",
                     settings.display()
                 ),
                 Some("run `mem setup claude-code` to upgrade the hook"),

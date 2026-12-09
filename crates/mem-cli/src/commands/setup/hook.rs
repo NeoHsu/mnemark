@@ -4,19 +4,21 @@ use super::versioned::{is_release_version, split_at_version};
 pub(crate) const LEGACY_SILENT_HOOK_COMMAND: &str = "mem prime 2>/dev/null || true";
 pub(crate) const LEGACY_HOOK_COMMAND: &str = "mem prime 2>&1 || { status=$?; printf '\\n[mnemark unavailable: mem prime failed with exit %s; continue without memory reads or writes]\\n' \"$status\"; }";
 
-/// Claude Code adds the plain-text stdout of a SessionStart hook to the
-/// model's context, but never its stderr when the hook exits 0, and it drops
-/// stdout that it fails to parse as JSON. So the compatibility gate writes its
-/// report to /dev/null and its error, as text, to stdout: the model then sees
-/// why memory is unavailable, such as a skill that is older than `mem`.
+/// Runs the command that the policy block names, the prime gate. Claude Code
+/// adds the plain-text stdout of a SessionStart hook to the model's context,
+/// but never its stderr when the hook exits 0, and it reads stdout that
+/// starts with `{` as hook output rather than context. So the gate reports
+/// errors as text, with stderr sent to stdout: the model sees why memory is
+/// unavailable, such as a skill older than `mem` or a store to migrate.
 pub(crate) const HOOK_COMMAND: &str = concat!(
-    "mem contract --skill-version ",
+    "mem --read-only prime --skill-version ",
     env!("CARGO_PKG_VERSION"),
-    " 2>&1 >/dev/null && mem --read-only prime 2>&1 || { status=$?; printf '\\n[mnemark unavailable: compatibility or read-only prime failed with exit %s; continue without memory reads or writes]\\n' \"$status\"; }",
+    " 2>&1 || { status=$?; printf '\\n[mnemark unavailable: mem prime failed with exit %s; continue without memory reads or writes]\\n' \"$status\"; }",
 );
 
 /// The text around the pinned version in the hook of 0.10.0 through 0.11.x,
-/// whose gate wrote its error to stderr, where the model never saw it.
+/// which ran `mem contract` before prime and wrote the contract error to
+/// stderr, where the model never saw it.
 const STDERR_GATE_HOOK: (&str, &str) = (
     "mem --json-errors contract --skill-version ",
     " >/dev/null && mem --read-only prime 2>&1 || { status=$?; printf '\\n[mnemark unavailable: compatibility or read-only prime failed with exit %s; continue without memory reads or writes]\\n' \"$status\"; }",
@@ -185,10 +187,16 @@ mod tests {
     }
 
     #[test]
-    fn the_gate_sends_its_error_where_the_model_reads() {
-        let (gate, _) = HOOK_COMMAND.split_once(" && ").expect("gate before prime");
-        assert!(gate.ends_with(" 2>&1 >/dev/null"), "{gate}");
-        // JSON on stdout that is not hook output would be dropped.
-        assert!(!gate.contains("--json-errors"), "{gate}");
+    fn the_hook_runs_the_gate_with_its_errors_on_stdout() {
+        let (gate, fallback) = HOOK_COMMAND
+            .split_once(" || ")
+            .expect("gate, then fallback");
+        assert_eq!(
+            gate,
+            format!("mem --read-only prime --skill-version {RELEASE_VERSION} 2>&1")
+        );
+        // A JSON error at the start of stdout would be read as hook output.
+        assert!(!HOOK_COMMAND.contains("--json-errors"));
+        assert!(fallback.contains("[mnemark unavailable: "), "{fallback}");
     }
 }

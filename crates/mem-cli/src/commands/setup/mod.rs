@@ -17,7 +17,8 @@ pub(crate) use hook::{
 pub(crate) use platform::{PLATFORMS, PlatformSpec, SHARED_SKILLS_DIR, base_dir, platform_by_name};
 pub(crate) use policy::{
     POLICY_MARKER_V2, POLICY_MARKER_V3, POLICY_MARKER_V4, POLICY_MARKER_V5, POLICY_MARKER_V6,
-    has_current_policy, has_v4_policy, has_v5_policy, other_release_policy_version,
+    POLICY_MARKER_V7, has_current_policy, has_v4_policy, has_v5_policy,
+    other_release_policy_version, v6_policy_version,
 };
 pub(crate) use skill::{skill_files_current, skill_link_points_to};
 pub(crate) use versioned::{RELEASE_VERSION, accepted_range, release_accepts, version_core};
@@ -57,7 +58,7 @@ fn cmd_setup_list() -> Result<()> {
                 "session_start": if platform.claude_settings.is_some() {
                     "hook"
                 } else {
-                    "policy_prose (contract then read-only prime)"
+                    "policy_prose (read-only prime with --skill-version)"
                 }
             })
         })
@@ -117,7 +118,7 @@ fn cmd_setup_platform(name: &str, args: SetupPlatformArgs) -> Result<()> {
         } else {
             json!({
                 "status": "policy_prose",
-                "detail": "no session-start hook mechanism; the policy block requires compatibility inspection before read-only priming"
+                "detail": "no session-start hook mechanism; the policy block has the agent run the read-only prime gate before its first reply"
             })
         };
         Ok((policy, skill, hook))

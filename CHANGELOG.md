@@ -11,9 +11,11 @@ that uses the store, after installing 0.12.0:
 
 1. Preview the migration with `mem migrate --dry-run`, then run
    `mem migrate`, which backs up `memory.db` first and reports where.
-2. Rerun `mem setup <platform>` for every agent platform you wired. Until
-   then, an agent's compatibility check reports the 0.11 skill as older than
-   `mem`, and the agent continues without memory.
+2. Rerun `mem setup <platform>` for every agent platform you wired. It
+   installs the 0.12.0 skill and replaces the v6 policy block with v7 and the
+   Claude Code hook with the prime gate. Until then, an agent's compatibility
+   check reports the 0.11 skill as older than `mem`, and the agent continues
+   without memory.
 3. Run `mem doctor` to confirm the store and the wiring.
 
 A store that syncs through Git needs 0.12.0 and its migration on every
@@ -84,6 +86,17 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
 
 ### 0.12.0 — Changed
 
+- `mem setup` now writes policy version 7. Its session line has the agent
+  run one command, `mem --read-only prime --skill-version <version>`, before
+  its first reply in a session and again when the conversation continues from
+  a summary, unless the session hook already injected the context. When prime
+  fails, the agent shows the user why, continues without memory, and runs a
+  fix only after the user approves it. The v6 line gated the first `mem` call
+  instead, so a session that never called `mem` never primed, and nothing
+  primed again after a summary. `mem setup <platform>` replaces a v6 block of
+  any release with v7, and `mem doctor` reports a v6 block as due for that
+  upgrade. `mem contract --skill-version` keeps working, so v6 blocks and the
+  hooks of earlier releases still report that setup is due.
 - `mem graph ingest` and `mem merge` now check semantic edges with one shared
   set of field rules, so an edge gets the same answer from either. Merge used
   to skip the relation allowlist, required evidence, and the `valid_until`,
@@ -276,11 +289,12 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
 - Fixed the Claude Code session hook hiding why memory was unavailable. Its
   compatibility gate wrote the reason, such as a skill older than `mem`, to
   stderr, which Claude Code never shows the model from a hook that exits 0, so
-  an agent saw only `[mnemark unavailable ...]`. The hook now runs
-  `mem contract --skill-version <version>` with its stderr sent to stdout and
-  its stdout to `/dev/null`, so the error reaches the session as text ahead of
-  that line. `mem setup claude-code` replaces the hook that 0.10.0 through
-  0.11.x installed, and `mem doctor` reports that hook as one of an earlier
+  an agent saw only `[mnemark unavailable ...]`. The hook now runs the command
+  that the policy names, `mem --read-only prime --skill-version <version>`,
+  with its stderr sent to stdout, so the reason reaches the session as text
+  ahead of that line, whether the skill, the store, or its schema failed the
+  gate. `mem setup claude-code` replaces the hook that 0.10.0 through 0.11.x
+  installed, and `mem doctor` reports that hook as one of an earlier
   release.
 
 ## [0.11.2] - 2026-12-08

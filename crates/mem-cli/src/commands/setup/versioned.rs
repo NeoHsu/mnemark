@@ -1,13 +1,14 @@
 //! Managed setup text that pins the installing release's skill version.
 //!
-//! The v6 policy block and the Claude Code hook command each embed the version
-//! of the release that installed them. Every release since 0.10.0 writes the
-//! same policy text around that version. The hook text changed once after
-//! 0.11.x, and `hook.rs` still recognizes the form that 0.10.0 through 0.11.x
-//! wrote. Setup and doctor match the text around the version, so `mem setup`
-//! can replace what an earlier release installed. Changing that surrounding
-//! text needs a new policy marker or hook command with its own upgrade path,
-//! as the older policy versions and that hook form have.
+//! The policy block and the Claude Code hook command each embed the version
+//! of the release that installed them. Setup and doctor match the text around
+//! that version, so `mem setup` can replace what an earlier release
+//! installed. Releases 0.10.0 through 0.11.x wrote the v6 policy and a hook
+//! that ran `mem contract` before prime; later releases write the v7 policy
+//! and a hook that run the prime gate alone, and `policy.rs` and `hook.rs`
+//! still recognize the earlier forms. Changing the text around the version
+//! needs a new policy marker or hook command with its own upgrade path, as
+//! those forms have.
 
 pub(crate) const RELEASE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
