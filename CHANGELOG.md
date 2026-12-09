@@ -4,6 +4,24 @@ All notable changes to mnemark are documented here.
 
 ## [Unreleased — 0.12.0]
 
+### 0.12.0 — Upgrade steps
+
+0.12.0 migrates the store to schema v6, which 0.11 rejects. On each machine
+that uses the store, after installing 0.12.0:
+
+1. Preview the migration with `mem migrate --dry-run`, then run
+   `mem migrate`, which backs up `memory.db` first and reports where.
+2. Rerun `mem setup <platform>` for every agent platform you wired. Until
+   then, an agent's compatibility check reports the 0.11 skill as older than
+   `mem`, and the agent continues without memory.
+3. Run `mem doctor` to confirm the store and the wiring.
+
+A store that syncs through Git needs 0.12.0 and its migration on every
+machine that syncs it, each before that machine next runs `mem sync`: 0.11
+rejects the migrated `memory.db` that a pull brings, and 0.12.0 does not sync
+a store until it is migrated. For the bundle to export first and how to roll
+back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
+
 ### 0.12.0 — Breaking changes
 
 - The store schema is now v6, and this release rejects a schema v5 store

@@ -131,6 +131,11 @@ scripts/recovery-drill.sh
    into an isolated path, verify it, then deliberately switch the configured
    root.
 
+For a store that syncs through Git, upgrade `mem` on every machine that syncs
+it, and complete steps 3 to 5 on each machine before it next runs `mem sync`.
+An older release rejects the newer schema that a pull brings, and a newer
+release does not sync a store until it is migrated.
+
 There is no automatic downgrade path.
 
 ## Incident checklist

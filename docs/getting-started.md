@@ -119,7 +119,9 @@ prose but do not expose a supported skill directory.
 After upgrading `mem`, rerun setup for every platform you wired. It replaces
 the skill and updates the version that the policy block and the Claude Code
 hook pin; until then, their compatibility check fails and agents continue
-without memory.
+without memory. A release that changes the store schema also needs
+`mem migrate --dry-run`, then `mem migrate`; see
+[Upgrade and rollback](production.md#upgrade-and-rollback).
 
 The installed policy and Claude Code hook enforce this session sequence unless
 a delimited context block was already injected:

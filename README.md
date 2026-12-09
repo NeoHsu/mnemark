@@ -76,6 +76,26 @@ platform you use. Agent policy and Claude Code's session hook enforce the same
 session sequence: exact compatibility check, process-level read-only priming,
 and fail-closed continuation without memory when either gate fails.
 
+### Upgrade
+
+After installing a new release, preview and apply any store migration that it
+needs, then rerun setup for each platform you wired (`pi` here):
+
+```bash
+mem migrate --dry-run
+mem migrate
+mem setup pi
+mem doctor --platform pi
+```
+
+`mem migrate` backs up `memory.db` before it changes the schema and does nothing
+when the store is already current. When the store syncs through Git, upgrade
+and migrate each machine that syncs it before that machine next runs
+`mem sync`, because an older `mem` rejects a store that a newer one migrated.
+Check the new release's [changelog](CHANGELOG.md) entry for steps of its own;
+[Upgrade and rollback](docs/production.md#upgrade-and-rollback) covers backups
+and rollback.
+
 ## Why mnemark
 
 | Without mnemark | With mnemark |
