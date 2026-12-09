@@ -114,7 +114,9 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   first prompts that do not mention memory, and add a session that continues
   from a summary and one whose gate fails. `scripts/check-skill-version.py`
   now looks for that gate in the skill. The skill's sync preflight asks for
-  the same approval of a push as the policy.
+  the same approval of a push as the policy, and its Safety Gates inspect a
+  conditional or unfamiliar invocation, including one that the user proposes,
+  before running, changing, or declining it.
 - The agent-behavior evaluator now matches `mem`'s global options, such as
   `--read-only`, in any position, as Clap accepts them, and a matcher can list
   `argv_excludes`, tokens that must be absent. The read-only focused prime

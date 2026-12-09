@@ -65,8 +65,9 @@ Load only the reference needed for the current operation:
 ## Safety Gates
 
 Use the CLI's parsed command-effect classifier instead of maintaining a
-parallel guess about side effects. For a conditional or unfamiliar invocation,
-inspect the exact planned argv:
+parallel guess about side effects. Before you run, change, or decline a
+conditional or unfamiliar invocation, including one that the user proposes,
+inspect its exact argv:
 
 ```bash
 mem operation inspect -- query "release safety" --repair-index
