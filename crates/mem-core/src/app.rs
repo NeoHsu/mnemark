@@ -129,20 +129,25 @@ impl App {
     /// never mistake a source checkout for the active store.
     pub fn discover_runtime_with_home(home: Option<&str>) -> Result<Self> {
         let user_config = Config::load_user()?;
-        let (root, store_source) = if let Some(home) = home {
-            (expand_home(home), StoreSource::CliOverride)
-        } else {
-            default_root(&user_config)
-        };
+        let (root, store_source) = runtime_root(home, &user_config);
         let config = Config::merged_for_root(&root, &user_config)?;
         Ok(Self {
-            db_path: root.join("memory.db"),
+            db_path: database_path(&root),
             index_path: derived_state_dir(&root).join("search"),
             root,
             config,
             store_source,
             lock_timeout: DEFAULT_LOCK_TIMEOUT,
         })
+    }
+
+    /// Whether a store database exists at the root that
+    /// `discover_runtime_with_home` resolves for `home`. Reads neither the
+    /// store nor its configuration, and fails as discovery does when the
+    /// user configuration cannot be read.
+    pub fn runtime_store_exists(home: Option<&str>) -> Result<bool> {
+        let (root, _) = runtime_root(home, &Config::load_user()?);
+        Ok(database_path(&root).exists())
     }
 
     pub fn init(&self) -> Result<()> {
@@ -550,6 +555,17 @@ fn restrict_permissions(path: &std::path::Path, allowed: u32) -> Result<()> {
 #[cfg(not(unix))]
 fn harden_file_permissions(_path: &std::path::Path) -> Result<()> {
     Ok(())
+}
+
+fn runtime_root(home: Option<&str>, user_config: &Config) -> (PathBuf, StoreSource) {
+    match home {
+        Some(home) => (expand_home(home), StoreSource::CliOverride),
+        None => default_root(user_config),
+    }
+}
+
+fn database_path(root: &Path) -> PathBuf {
+    root.join("memory.db")
 }
 
 fn default_root(config: &Config) -> (PathBuf, StoreSource) {

@@ -70,7 +70,7 @@ fn canonical_command_path(arguments: &[String]) -> Result<Vec<String>> {
     Ok(path)
 }
 
-pub(crate) fn cmd_operation(command: OperationCommand) -> Result<()> {
+pub(crate) fn cmd_operation(command: OperationCommand, home: Option<&str>) -> Result<()> {
     match command {
         OperationCommand::List => {
             let mut root = Cli::command();
@@ -79,7 +79,7 @@ pub(crate) fn cmd_operation(command: OperationCommand) -> Result<()> {
             collect_leaf_operations(&root, "mem", &mut operations);
             print_json_pretty(&json!({
                 "contract_version": CLI_OUTPUT_CONTRACT_VERSION,
-                "effect_source": "Parse the exact invocation with mem operation inspect; effects can depend on flags and store existence.",
+                "effect_source": "Parse the exact invocation with mem operation inspect; effects can depend on flags.",
                 "operations": operations
             }))
         }
@@ -96,10 +96,17 @@ pub(crate) fn cmd_operation(command: OperationCommand) -> Result<()> {
             }
             let path = canonical_command_path(&args.command)?;
             let effect = CommandEffect::classify(&parsed.command);
+            // The store that the inspected invocation would open: its own
+            // --home, else this one's, else the runtime default. A root that
+            // cannot be resolved, as when the user configuration is
+            // malformed, has no store that the invocation could open.
+            let store_exists =
+                mem_core::app::App::runtime_store_exists(parsed.home.as_deref().or(home))
+                    .unwrap_or(false);
             print_json_pretty(&json!({
                 "contract_version": CLI_OUTPUT_CONTRACT_VERSION,
                 "operation": path.join("."),
-                "store_exists": args.store_exists,
+                "store_exists": store_exists,
                 "allowed_in_read_only": !effect.mutates(),
                 "effect": effect
             }))

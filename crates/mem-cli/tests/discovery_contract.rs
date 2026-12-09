@@ -2,7 +2,7 @@ use std::fs;
 use std::process::Command;
 
 use crate::support::{
-    TestRepo, mem_bin, oldest_accepted_skill_version, release_numbers, temp_path,
+    TestRepo, TestRuntimeStore, mem_bin, oldest_accepted_skill_version, release_numbers, temp_path,
 };
 
 fn schema_root() -> std::path::PathBuf {
@@ -195,6 +195,86 @@ fn schema_and_operation_discovery_are_store_independent() {
     assert_eq!(inspected["effect"]["store_access"], "exclusive_lock");
     assert_eq!(inspected["effect"]["durable_write"], true);
     assert_eq!(inspected["allowed_in_read_only"], false);
+}
+
+#[test]
+fn operation_inspect_reports_whether_the_resolved_store_exists() {
+    let store = TestRuntimeStore::new("inspect-store-exists");
+    let home = store.home().to_str().expect("utf-8 home");
+    let missing = store.run_dir().join("missing-store");
+    let missing = missing.to_str().expect("utf-8 path");
+    let store_exists = |args: &[&str]| {
+        let inspected: serde_json::Value =
+            serde_json::from_str(&store.run(args)).expect("operation inspect");
+        inspected["store_exists"].as_bool().expect("store_exists")
+    };
+    let inspect = ["operation", "inspect", "--", "query", "release"];
+
+    // The flag no longer stands in for the answer.
+    assert!(!store_exists(&inspect));
+    assert!(!store_exists(&[
+        "operation",
+        "inspect",
+        "--store-exists",
+        "--",
+        "query",
+        "release"
+    ]));
+    store.run(&["init"]);
+    assert!(store_exists(&inspect));
+
+    // The inspected invocation's own --home comes first, then this one's,
+    // then MNEMARK_HOME.
+    assert!(!store_exists(&[
+        "operation",
+        "inspect",
+        "--",
+        "--home",
+        missing,
+        "query",
+        "release"
+    ]));
+    assert!(!store_exists(&[
+        "--home",
+        missing,
+        "operation",
+        "inspect",
+        "--",
+        "query",
+        "release"
+    ]));
+    assert!(store_exists(&[
+        "--home",
+        missing,
+        "operation",
+        "inspect",
+        "--",
+        "--home",
+        home,
+        "query",
+        "release"
+    ]));
+
+    // Introspection stays available when the user configuration cannot be
+    // read; no command could open a store until it is fixed.
+    let config_root = store.run_dir().join("config");
+    fs::create_dir_all(config_root.join("mnemark")).expect("config dir");
+    fs::write(config_root.join("mnemark/config.toml"), "not valid = [toml")
+        .expect("malformed config");
+    let output = store
+        .command(&inspect)
+        .env("XDG_CONFIG_HOME", &config_root)
+        .output()
+        .expect("run operation inspect");
+    assert!(
+        output.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let inspected: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("operation inspect");
+    assert_eq!(inspected["store_exists"], false);
+    assert_eq!(inspected["effect"]["store_access"], "read_only");
 }
 
 #[test]

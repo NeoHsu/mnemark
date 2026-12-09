@@ -1,6 +1,6 @@
 {
   "contract_version": 1,
-  "effect_source": "Parse the exact invocation with mem operation inspect; effects can depend on flags and store existence.",
+  "effect_source": "Parse the exact invocation with mem operation inspect; effects can depend on flags.",
   "operations": [
     {
       "id": "query",

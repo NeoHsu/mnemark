@@ -251,8 +251,15 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   does until `mem reindex` runs.
 - The skill focuses a session with `mem --read-only prime --focus "<intent>"`
   and no longer inspects that command or shows the store target first.
-  `mem operation inspect --store-exists` is still accepted but changes
-  nothing, because no command's effect depends on whether the store exists.
+- `mem operation inspect` reports in `store_exists` whether a store database
+  exists at the root that the inspected invocation resolves: its own
+  `--home`, then the outer `--home`, then the runtime default. A root that
+  cannot be resolved, as with a malformed user configuration, reports
+  `false`. The field no longer echoes `--store-exists`, which is still
+  accepted but changes nothing, because no command's effect depends on
+  whether the store exists. In a live capture, Codex read the echoed `false`
+  as a missing store and declined to record a workflow run that its runbook
+  required.
 - `mem prime` no longer ranks memories by `access_count`, and `mem audit`
   no longer reports `stale_low_access`, `low_confidence_high_access`, or
   `cleanup_candidates`. Since 0.6.0 only `query --touch` records an access,

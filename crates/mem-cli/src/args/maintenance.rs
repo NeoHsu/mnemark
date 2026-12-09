@@ -46,7 +46,7 @@ pub(crate) enum OperationCommand {
 pub(crate) struct OperationInspectArgs {
     #[arg(
         long,
-        help = "Accepted for compatibility; no effect depends on whether the store exists"
+        help = "Accepted for compatibility and ignored; store_exists reports the resolved store"
     )]
     pub(crate) store_exists: bool,
     #[arg(

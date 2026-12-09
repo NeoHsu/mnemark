@@ -142,7 +142,7 @@ fn run(cli: Cli) -> Result<()> {
     let command = match cli.command {
         Command::Contract(args) => return cmd_contract(args),
         Command::Schema { command } => return cmd_schema(command),
-        Command::Operation { command } => return cmd_operation(command),
+        Command::Operation { command } => return cmd_operation(command, cli.home.as_deref()),
         command => command,
     };
     // The session gate, like `mem contract`, judges the skill version before
