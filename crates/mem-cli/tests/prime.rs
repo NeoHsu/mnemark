@@ -4,7 +4,7 @@ use std::process::Command;
 use rusqlite::Connection;
 use serde_json::json;
 
-use crate::support::TestRuntimeStore;
+use crate::support::{TestRuntimeStore, oldest_accepted_skill_version};
 
 #[test]
 fn focused_prime_without_a_current_search_index_says_so_and_primes_the_rest() {
@@ -346,16 +346,12 @@ fn prime_gate(
     ]))
 }
 
-/// This release and the first patch of its minor release, the skill versions
-/// that the gate accepts.
+/// This release and the oldest release whose skill the gate accepts.
 fn accepted_skill_versions() -> [String; 2] {
-    let release = env!("CARGO_PKG_VERSION");
-    let mut numbers = release.split('.');
-    let (major, minor) = (
-        numbers.next().expect("major"),
-        numbers.next().expect("minor"),
-    );
-    [release.to_string(), format!("{major}.{minor}.0")]
+    [
+        env!("CARGO_PKG_VERSION").to_string(),
+        oldest_accepted_skill_version(),
+    ]
 }
 
 fn set_schema_version(store: &TestRuntimeStore, version: i64) {

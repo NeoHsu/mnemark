@@ -266,8 +266,9 @@ See [Compatibility](docs/compatibility.md) and
 ## Agent skill
 
 The CLI and bundled skill use exact release lockstep. The session gate also
-accepts a skill from an earlier patch of the same minor release, so a patch
-upgrade of `mem` keeps installed agent wiring working. For an exact-version
+accepts the skill, policy block, and hook of every release back to the
+contract floor, 0.12, so upgrading `mem` keeps installed agent wiring working
+until a release raises the floor. For an exact-version
 manual install, install the skill from its release tag and check that `mem`
 accepts it, which needs no store:
 

@@ -1,7 +1,9 @@
 use std::fs;
 use std::process::Command;
 
-use crate::support::{TestRepo, mem_bin, temp_path};
+use crate::support::{
+    TestRepo, mem_bin, oldest_accepted_skill_version, release_numbers, temp_path,
+};
 
 fn schema_root() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/schemas")
@@ -314,18 +316,13 @@ fn skill_gate(skill_version: &str) -> (Option<i32>, serde_json::Value, String) {
 }
 
 #[test]
-fn skill_version_gate_accepts_earlier_patches_of_this_minor_release() {
+fn skill_version_gate_accepts_releases_back_to_the_contract_floor() {
     let release = env!("CARGO_PKG_VERSION");
-    let numbers = release
-        .split('.')
-        .map(|number| number.parse::<u64>().expect("plain release version"))
-        .collect::<Vec<_>>();
-    let [major, minor, patch] = numbers[..] else {
-        panic!("release version {release} is not MAJOR.MINOR.PATCH");
-    };
+    let [major, minor, patch] = release_numbers();
+    let oldest = oldest_accepted_skill_version();
     let first_patch = format!("{major}.{minor}.0");
 
-    for accepted in [release.to_string(), first_patch.clone()] {
+    for accepted in [release.to_string(), first_patch, oldest.clone()] {
         let (code, stdout, stderr) = skill_gate(&accepted);
         assert_eq!(code, Some(0), "{accepted}: {stderr}");
         assert!(stderr.is_empty(), "{accepted}: {stderr}");
@@ -336,12 +333,11 @@ fn skill_version_gate_accepts_earlier_patches_of_this_minor_release() {
         assert_eq!(compatibility["skill_version"], accepted);
         assert_eq!(
             compatibility["accepted_skill_versions"],
-            serde_json::json!({"oldest": first_patch, "newest": release})
+            serde_json::json!({"oldest": oldest, "newest": release})
         );
     }
 
-    // A later patch may rely on what this release lacks, and another minor
-    // release may change the contracts.
+    // A later patch or minor release may rely on what this release lacks.
     let later_patch = format!("{major}.{minor}.{}", patch + 1);
     let next_minor = format!("{major}.{}.0", minor + 1);
     for rejected in [later_patch.as_str(), next_minor.as_str()] {
@@ -360,10 +356,14 @@ fn skill_version_gate_accepts_earlier_patches_of_this_minor_release() {
             "{error}"
         );
     }
-    if minor > 0 {
-        let previous_minor = format!("{major}.{}.{}", minor - 1, patch + 10);
-        let (code, stdout, stderr) = skill_gate(&previous_minor);
-        assert_eq!(code, Some(2), "{previous_minor}");
+    // Text from before the floor may use what a later release broke.
+    let mut floor = oldest.split('.').map(|number| number.parse::<u64>());
+    if let (Some(Ok(floor_major)), Some(Ok(floor_minor))) = (floor.next(), floor.next())
+        && floor_minor > 0
+    {
+        let before_floor = format!("{floor_major}.{}.{}", floor_minor - 1, patch + 10);
+        let (code, stdout, stderr) = skill_gate(&before_floor);
+        assert_eq!(code, Some(2), "{before_floor}");
         assert_eq!(
             stdout["skill_compatibility"]["update_command"],
             "mem setup <platform>"

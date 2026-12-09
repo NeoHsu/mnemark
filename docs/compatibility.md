@@ -15,7 +15,7 @@ the exact `v0.11.2` commit after its artifact workflow succeeds.
 | Bundle | Format v2 with per-file SHA-256 integrity manifest |
 | Workflow | `schema_version: 1` |
 | Graph export/ingest | `schema_version: 1` |
-| Agent skill | Released in lockstep with the `mem` CLI; accepted from earlier patches of the same minor release |
+| Agent skill | Released in lockstep with the `mem` CLI; accepted back to the contract floor, 0.12 |
 | Capacity | Up to 10,000 memories; 100,000 remains a development canary |
 
 ## Stability rules
@@ -67,15 +67,33 @@ with:
 mem --read-only prime --skill-version 0.11.2
 ```
 
-The gate accepts the skill of this release and of every earlier patch of the
-same minor release, because a patch release keeps the contracts that those
-skills rely on: a `0.12.3` binary accepts skills, policy blocks, and session
-hooks that pin `0.12.0` through `0.12.3`, and `mem contract --skill-version`
-reports that range as `skill_compatibility.accepted_skill_versions`. Upgrading
-`mem` to a later patch therefore does not require rerunning `mem setup`, and
-`mem doctor` reports such wiring as `ok`; setup still refreshes the installed
-skill text. A skill from a later patch or another minor release, or any
-pre-release, must match exactly.
+The gate accepts the skill of this release and of every release back to the
+contract floor (ADR 0009). The floor is a minor release that rises only when a
+release breaks something that older skill text, policy blocks, or hooks use: a
+command, flag, default, JSON field, error code, or the behavior of the session
+gate. It is 0.12, because 0.12 changed how a session starts: until a release
+raises it, each release accepts the wiring that any release from 0.12 up to
+itself installed. `mem contract --skill-version` reports that range as
+`skill_compatibility.accepted_skill_versions`. Upgrading `mem` therefore needs
+`mem setup` only when the changelog says the floor rose, and `mem doctor`
+reports wiring in the range as `ok`; setup still refreshes the installed skill
+text, which teaches what later releases add. A skill newer than `mem`, one
+from before the floor, or any pre-release must match exactly.
+
+A copy of the floor release's skill, references, policy block, and hook
+command is kept in `crates/mem-cli/tests/fixtures/contract-floor/`, with its
+version as `{{version}}`. Tests parse every `mem` invocation in it with the
+current CLI and run its gate and hook, so a change that breaks that text fails
+until the floor rises. Raising the floor means setting `CONTRACT_FLOOR` in
+`crates/mem-cli/src/commands/setup/contract_floor.rs` to the minor release being
+prepared and running:
+
+```bash
+mise run contract:floor-update
+```
+
+Review has to catch a semantic break, such as a JSON field that keeps its name
+but changes its meaning.
 
 A mismatch exits 2 with `code: version_mismatch` before configuration or store
 data is read, and its `recommended_action` addresses the older side. When the

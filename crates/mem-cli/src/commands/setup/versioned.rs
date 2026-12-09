@@ -10,18 +10,23 @@
 //! needs a new policy marker or hook command with its own upgrade path, as
 //! those forms have.
 
+use super::contract_floor::CONTRACT_FLOOR;
+
 pub(crate) const RELEASE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Whether this release works with a skill, policy block, or session hook
 /// that pins `pinned`. See [`accepts`].
 pub(crate) fn release_accepts(pinned: &str) -> bool {
-    accepts(pinned, RELEASE_VERSION)
+    accepts(pinned, RELEASE_VERSION, CONTRACT_FLOOR)
 }
 
 /// The oldest and newest version that this release accepts as pinned.
 pub(crate) fn accepted_range() -> (String, &'static str) {
     let oldest = match plain_release(RELEASE_VERSION) {
-        Some([major, minor, _]) => format!("{major}.{minor}.0"),
+        Some(release) => {
+            let [major, minor] = applied_floor(release, CONTRACT_FLOOR);
+            format!("{major}.{minor}.0")
+        }
         None => RELEASE_VERSION.to_string(),
     };
     (oldest, RELEASE_VERSION)
@@ -29,18 +34,28 @@ pub(crate) fn accepted_range() -> (String, &'static str) {
 
 /// Whether `release` works with what a skill of version `pinned` expects.
 ///
-/// Every release keeps the CLI and JSON contracts of the earlier patches of
-/// its minor release, so text that an earlier patch of the same minor
-/// release installed keeps working until a new minor release. A newer pinned
-/// version may expect what this release lacks, and pre-release or build
-/// labels promise nothing, so those must match exactly.
-fn accepts(pinned: &str, release: &str) -> bool {
+/// A release keeps every contract that the skill, policy block, and session
+/// hook of its contract floor and later releases use (ADR 0009), so it
+/// accepts a plain version from the floor's first release up to itself. A
+/// newer pinned version may expect what this release lacks, and pre-release
+/// or build labels promise nothing, so those must match exactly.
+fn accepts(pinned: &str, release: &str, floor: [u64; 2]) -> bool {
     pinned == release
-        || matches!(
-            (plain_release(pinned), plain_release(release)),
-            (Some([major, minor, patch]), Some([release_major, release_minor, release_patch]))
-                if major == release_major && minor == release_minor && patch <= release_patch
-        )
+        || match (plain_release(pinned), plain_release(release)) {
+            (Some(pinned), Some(release)) => {
+                let [major, minor] = applied_floor(release, floor);
+                [major, minor, 0] <= pinned && pinned <= release
+            }
+            _ => false,
+        }
+}
+
+/// The floor that `release` applies. A source tree that raised the floor to
+/// the minor release it prepares still carries the previous release's
+/// version until the version bump, so until then it applies its own minor
+/// release, as the previous release did.
+fn applied_floor([major, minor, _]: [u64; 3], floor: [u64; 2]) -> [u64; 2] {
+    floor.min([major, minor])
 }
 
 /// Returns the `MAJOR.MINOR.PATCH` core of a version, ignoring pre-release and
@@ -96,33 +111,58 @@ mod tests {
     }
 
     #[test]
-    fn a_release_accepts_earlier_patches_of_its_minor_release() {
+    fn a_release_accepts_plain_versions_back_to_its_contract_floor() {
+        // A floor in the past keeps these versions out of the way of the
+        // version bump.
+        let floor = [0, 7];
         let cases = [
             // pinned, release, accepted
-            ("0.12.0", "0.12.0", true),
-            ("0.12.0", "0.12.3", true),
-            ("0.12.2", "0.12.3", true),
-            ("1.4.0", "1.4.9", true),
-            ("0.12.0-rc.1", "0.12.0-rc.1", true),
-            // A newer patch may expect what the release lacks.
-            ("0.12.4", "0.12.3", false),
-            // Another minor or major release may change the contracts.
-            ("0.11.9", "0.12.0", false),
-            ("0.12.0", "0.13.0", false),
-            ("0.13.0", "0.12.9", false),
-            ("1.4.0", "1.5.0", false),
-            ("0.12.0", "1.12.0", false),
+            ("0.7.0", "0.7.0", true),
+            ("0.7.0", "0.7.3", true),
+            ("0.7.2", "0.7.3", true),
+            ("0.7.0", "0.8.0", true),
+            ("0.7.7", "0.8.1", true),
+            ("0.8.1", "0.8.1", true),
+            ("0.7.0", "0.10.4", true),
+            ("0.7.0-rc.1", "0.7.0-rc.1", true),
+            // Text from before the floor may use what a later release broke.
+            ("0.6.9", "0.7.0", false),
+            ("0.6.2", "0.8.0", false),
+            ("0.4.0", "0.7.0", false),
+            // A newer version may expect what the release lacks.
+            ("0.7.4", "0.7.3", false),
+            ("0.8.0", "0.7.9", false),
+            ("1.0.0", "0.8.0", false),
             // Labels promise nothing beyond an exact match.
-            ("0.12.0-rc.1", "0.12.0", false),
-            ("0.12.0", "0.12.1-rc.1", false),
-            ("0.12.0+build.1", "0.12.1", false),
-            ("0.12.0", "0.12.1+build.1", false),
-            ("latest", "0.12.0", false),
-            ("0.12", "0.12.0", false),
-            ("", "0.12.0", false),
+            ("0.7.0-rc.1", "0.7.0", false),
+            ("0.7.0", "0.7.1-rc.1", false),
+            ("0.7.0+build.1", "0.7.1", false),
+            ("0.7.0", "0.7.1+build.1", false),
+            ("latest", "0.7.0", false),
+            ("0.7", "0.7.0", false),
+            ("", "0.7.0", false),
         ];
         for (pinned, release, accepted) in cases {
-            assert_eq!(accepts(pinned, release), accepted, "{pinned} -> {release}");
+            assert_eq!(
+                accepts(pinned, release, floor),
+                accepted,
+                "{pinned} -> {release}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tree_before_its_floor_release_applies_its_own_minor_release() {
+        // The floor is raised to 0.9 while the workspace still says 0.8.4.
+        let floor = [0, 9];
+        for (pinned, accepted) in [
+            ("0.8.0", true),
+            ("0.8.4", true),
+            ("0.7.9", false),
+            ("0.8.5", false),
+            ("0.9.0", false),
+        ] {
+            assert_eq!(accepts(pinned, "0.8.4", floor), accepted, "{pinned}");
         }
     }
 
@@ -132,10 +172,15 @@ mod tests {
         assert_eq!(newest, RELEASE_VERSION);
         assert!(release_accepts(&oldest));
         assert!(release_accepts(newest));
-        if let Some([major, minor, patch]) = plain_release(RELEASE_VERSION) {
-            assert_eq!(oldest, format!("{major}.{minor}.0"));
+        if let Some(release @ [major, minor, patch]) = plain_release(RELEASE_VERSION) {
+            let [floor_major, floor_minor] = applied_floor(release, CONTRACT_FLOOR);
+            assert_eq!(oldest, format!("{floor_major}.{floor_minor}.0"));
             assert!(!release_accepts(&format!("{major}.{minor}.{}", patch + 1)));
             assert!(!release_accepts(&format!("{major}.{}.0", minor + 1)));
+            if floor_minor > 0 {
+                let before = format!("{floor_major}.{}.999", floor_minor - 1);
+                assert!(!release_accepts(&before), "{before}");
+            }
         } else {
             assert_eq!(oldest, RELEASE_VERSION);
         }

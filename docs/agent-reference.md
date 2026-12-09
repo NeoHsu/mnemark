@@ -217,5 +217,11 @@ release smoke, recovery, and benchmark protocols.
   version heading. Change the version with `scripts/bump-version.py <version>`,
   which edits every versioned surface together, and run
   `python3 scripts/check-skill-version.py` after changing any of them.
+- The running binary accepts agent wiring back to the contract floor in
+  `crates/mem-cli/src/commands/setup/contract_floor.rs` (ADR 0009). A change
+  that breaks the copy of the floor release's agent text in
+  `crates/mem-cli/tests/fixtures/contract-floor/` fails `doc_drift`. Raise the
+  floor only deliberately, to the minor release being prepared, then run
+  `mise run contract:floor-update` and say so in the changelog's upgrade steps.
 - Prefer one authoritative explanation and cross-reference it instead of
   duplicating long sections.

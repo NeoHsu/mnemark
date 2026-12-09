@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -10,7 +10,7 @@ use clap::{CommandFactory, Parser, error::ErrorKind};
 mod cli_args;
 mod support;
 
-use support::mem_bin;
+use support::{TestRuntimeStore, contract_floor_release, floor_released, mem_bin};
 
 const CLI_GUIDE: &str = include_str!("../../../skills/mnemark/references/cli-guide.md");
 
@@ -784,80 +784,254 @@ fn repository_mem_examples_parse_with_real_clap() {
     for file in repository_markdown_files() {
         let markdown = fs::read_to_string(&file)
             .unwrap_or_else(|error| panic!("read {}: {error}", file.display()));
-        for example in markdown_mem_examples(&markdown) {
-            let invocations = match normalized_invocations(&example.command) {
-                Ok(invocations) => invocations,
-                Err(error) => {
-                    invalid.push(format!(
-                        "{}:{} `{}`: {error}",
-                        file.strip_prefix(&root).unwrap_or(&file).display(),
-                        example.line,
-                        example.command
-                    ));
-                    continue;
-                }
-            };
-            for invocation in invocations {
-                if let Err(error) = cli_args::Cli::try_parse_from(&invocation) {
-                    let partial_inline = example.kind == ExampleKind::Inline
-                        && matches!(
-                            error.kind(),
-                            ErrorKind::MissingRequiredArgument
-                                | ErrorKind::MissingSubcommand
-                                | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
-                        );
-                    if partial_inline
-                        || matches!(
-                            error.kind(),
-                            ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
-                        )
-                    {
-                        continue;
-                    }
-
-                    if example.kind == ExampleKind::Inline
-                        && let Some(option) = invocation
-                            .last()
-                            .filter(|token| token.starts_with("--"))
-                            .cloned()
-                    {
-                        let mut completed = invocation.clone();
-                        completed.push(
-                            placeholder_value(Some(&option), &completed, completed.len()).into(),
-                        );
-                        match cli_args::Cli::try_parse_from(&completed) {
-                            Ok(_) => continue,
-                            Err(completed_error)
-                                if matches!(
-                                    completed_error.kind(),
-                                    ErrorKind::MissingRequiredArgument
-                                        | ErrorKind::MissingSubcommand
-                                        | ErrorKind::DisplayHelp
-                                        | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
-                                        | ErrorKind::DisplayVersion
-                                ) =>
-                            {
-                                continue;
-                            }
-                            Err(_) => {}
-                        }
-                    }
-
-                    invalid.push(format!(
-                        "{}:{} `{}` as `{}`: {}",
-                        file.strip_prefix(&root).unwrap_or(&file).display(),
-                        example.line,
-                        example.command,
-                        invocation.join(" "),
-                        error.to_string().replace('\n', " ")
-                    ));
-                }
-            }
-        }
+        let label = file.strip_prefix(&root).unwrap_or(&file).display();
+        invalid.extend(clap_rejections(&label.to_string(), &markdown));
     }
     assert!(
         invalid.is_empty(),
         "Markdown mem examples rejected by Clap:\n{}",
         invalid.join("\n")
     );
+}
+
+/// The `mem` examples in `markdown` that the real Clap definition rejects,
+/// each named by `label` and its line.
+fn clap_rejections(label: &str, markdown: &str) -> Vec<String> {
+    let mut invalid = Vec::new();
+    for example in markdown_mem_examples(markdown) {
+        let invocations = match normalized_invocations(&example.command) {
+            Ok(invocations) => invocations,
+            Err(error) => {
+                invalid.push(format!(
+                    "{}:{} `{}`: {error}",
+                    label, example.line, example.command
+                ));
+                continue;
+            }
+        };
+        for invocation in invocations {
+            if let Err(error) = cli_args::Cli::try_parse_from(&invocation) {
+                let partial_inline = example.kind == ExampleKind::Inline
+                    && matches!(
+                        error.kind(),
+                        ErrorKind::MissingRequiredArgument
+                            | ErrorKind::MissingSubcommand
+                            | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+                    );
+                if partial_inline
+                    || matches!(
+                        error.kind(),
+                        ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+                    )
+                {
+                    continue;
+                }
+
+                if example.kind == ExampleKind::Inline
+                    && let Some(option) = invocation
+                        .last()
+                        .filter(|token| token.starts_with("--"))
+                        .cloned()
+                {
+                    let mut completed = invocation.clone();
+                    completed
+                        .push(placeholder_value(Some(&option), &completed, completed.len()).into());
+                    match cli_args::Cli::try_parse_from(&completed) {
+                        Ok(_) => continue,
+                        Err(completed_error)
+                            if matches!(
+                                completed_error.kind(),
+                                ErrorKind::MissingRequiredArgument
+                                    | ErrorKind::MissingSubcommand
+                                    | ErrorKind::DisplayHelp
+                                    | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+                                    | ErrorKind::DisplayVersion
+                            ) =>
+                        {
+                            continue;
+                        }
+                        Err(_) => {}
+                    }
+                }
+
+                invalid.push(format!(
+                    "{}:{} `{}` as `{}`: {}",
+                    label,
+                    example.line,
+                    example.command,
+                    invocation.join(" "),
+                    error.to_string().replace('\n', " ")
+                ));
+            }
+        }
+    }
+    invalid
+}
+
+/// The copy of the contract floor release's agent text (ADR 0009): the skill
+/// that its setup installed, the policy block, and the Claude Code hook
+/// command, with [`FLOOR_VERSION`] wherever that release wrote its version.
+const FLOOR_FIXTURE: &str = "crates/mem-cli/tests/fixtures/contract-floor";
+const FLOOR_VERSION: &str = "{{version}}";
+
+/// The skill, policy block, and hook that the contract floor release
+/// installed still work with this CLI: every `mem` invocation in them parses,
+/// and the gate and the hook prime for their version. While this tree
+/// prepares the floor release, the copy must be what this tree installs; once
+/// that release is out, it stays as the release wrote it until the floor
+/// rises again.
+#[test]
+fn contract_floor_agent_text_works_with_this_cli() {
+    let root = repository_root().join(FLOOR_FIXTURE);
+    let floor = contract_floor_release();
+    let update = std::env::var_os("UPDATE_CONTRACT_FLOOR").is_some();
+    let store = TestRuntimeStore::new("contract-floor");
+    store.run(&["init"]);
+
+    let version = if floor_released() {
+        assert!(
+            !update,
+            "{FLOOR_FIXTURE} keeps the agent text that {floor} installed; raise \
+             CONTRACT_FLOOR before replacing it"
+        );
+        floor
+    } else {
+        let installed = installed_agent_text(&store);
+        if update {
+            if root.exists() {
+                fs::remove_dir_all(&root).expect("remove the floor fixture");
+            }
+            for (path, content) in &installed {
+                let file = root.join(path);
+                fs::create_dir_all(file.parent().expect("fixture directory"))
+                    .expect("create the floor fixture");
+                fs::write(&file, content).expect("write the floor fixture");
+            }
+        }
+        let fixture = fixture_text(&root);
+        let differing = installed
+            .keys()
+            .chain(fixture.keys())
+            .filter(|path| installed.get(*path) != fixture.get(*path))
+            .collect::<BTreeSet<_>>();
+        assert!(
+            differing.is_empty(),
+            "{FLOOR_FIXTURE} must hold the agent text that {floor} will install; these \
+             files differ: {differing:?}. Run `mise run contract:floor-update`."
+        );
+        // Until the version bump, that text pins this tree's version.
+        env!("CARGO_PKG_VERSION").to_string()
+    };
+
+    let fixture = fixture_text(&root)
+        .into_iter()
+        .map(|(path, content)| (path, content.replace(FLOOR_VERSION, &version)))
+        .collect::<BTreeMap<_, _>>();
+    assert!(
+        fixture.contains_key("skill/SKILL.md"),
+        "{FLOOR_FIXTURE} is empty"
+    );
+    let invalid = fixture
+        .iter()
+        .filter(|(path, _)| path.ends_with(".md"))
+        .flat_map(|(path, content)| clap_rejections(&format!("{FLOOR_FIXTURE}/{path}"), content))
+        .collect::<Vec<_>>();
+    assert!(
+        invalid.is_empty(),
+        "The agent text of {version} uses what this CLI rejects. If that break is \
+         deliberate, raise CONTRACT_FLOOR and replace the fixture (ADR 0009):\n{}",
+        invalid.join("\n")
+    );
+
+    let primed = store.run(&["--read-only", "prime", "--skill-version", &version]);
+    assert!(primed.contains("=== mnemark context"), "{primed}");
+    #[cfg(unix)]
+    {
+        let output = store.shell(fixture["hook-command.txt"].trim_end());
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}");
+        assert!(
+            stdout.contains("=== mnemark context") && !stdout.contains("mnemark unavailable"),
+            "{stdout}"
+        );
+    }
+}
+
+/// The agent text that `mem setup claude-code` installs, keyed by its path in
+/// the floor fixture, with this release's version written as
+/// [`FLOOR_VERSION`].
+fn installed_agent_text(store: &TestRuntimeStore) -> BTreeMap<String, String> {
+    let base = store.run_dir().join("setup-base");
+    fs::create_dir_all(&base).expect("setup base");
+    store.run(&[
+        "setup",
+        "claude-code",
+        "--base-dir",
+        base.to_str().expect("UTF-8 setup base"),
+    ]);
+    let mut installed = BTreeMap::new();
+    let skill = base.join(".agents/skills/mnemark");
+    for file in files_under(&skill) {
+        installed.insert(
+            format!("skill/{}", relative_path(&skill, &file)),
+            read_text(&file),
+        );
+    }
+    installed.insert(
+        "policy.md".to_string(),
+        read_text(&base.join(".claude/CLAUDE.md")),
+    );
+    let settings: serde_json::Value =
+        serde_json::from_str(&read_text(&base.join(".claude/settings.json")))
+            .expect("Claude Code settings");
+    let command = settings["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+        .as_str()
+        .expect("SessionStart hook command");
+    installed.insert("hook-command.txt".to_string(), format!("{command}\n"));
+    let release = env!("CARGO_PKG_VERSION");
+    installed
+        .into_iter()
+        .map(|(path, content)| (path, content.replace(release, FLOOR_VERSION)))
+        .collect()
+}
+
+/// The files of the floor fixture, keyed by their path in it; empty when it
+/// does not exist.
+fn fixture_text(root: &Path) -> BTreeMap<String, String> {
+    if !root.exists() {
+        return BTreeMap::new();
+    }
+    files_under(root)
+        .into_iter()
+        .map(|file| (relative_path(root, &file), read_text(&file)))
+        .collect()
+}
+
+fn files_under(directory: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(directory)
+        .unwrap_or_else(|error| panic!("read {}: {error}", directory.display()))
+    {
+        let path = entry.expect("directory entry").path();
+        if path.is_dir() {
+            files.extend(files_under(&path));
+        } else {
+            files.push(path);
+        }
+    }
+    files
+}
+
+fn relative_path(root: &Path, file: &Path) -> String {
+    file.strip_prefix(root)
+        .expect("file under its root")
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn read_text(path: &Path) -> String {
+    normalize_line_endings(
+        &fs::read_to_string(path)
+            .unwrap_or_else(|error| panic!("read {}: {error}", path.display())),
+    )
 }

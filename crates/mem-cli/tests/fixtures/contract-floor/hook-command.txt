@@ -1,0 +1,1 @@
+mem --read-only prime --skill-version {{version}} 2>&1 || { status=$?; printf '\n[mnemark unavailable: mem prime failed with exit %s; continue without memory reads or writes]\n' "$status"; }

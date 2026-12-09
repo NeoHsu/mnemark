@@ -131,6 +131,11 @@ description = "Regenerate the checked-in public CLI surface snapshot"
 env = { UPDATE_CLI_SURFACE = "1" }
 run = "env -u CC -u CXX cargo test -p mnemark --locked --test doc_drift cli_surface_snapshot_matches_clap"
 
+[tasks."contract:floor-update"]
+description = "Copy the agent text that this tree installs into the contract floor fixture"
+env = { UPDATE_CONTRACT_FLOOR = "1" }
+run = "env -u CC -u CXX cargo test -p mnemark --locked --test doc_drift contract_floor_agent_text_works_with_this_cli"
+
 [tasks.coverage]
 description = "Generate LCOV and enforce the measured 86 percent line-coverage floor"
 run = [

@@ -10,6 +10,9 @@ use std::time::Duration;
 use rusqlite::{Connection, params};
 use tempfile::TempDir;
 
+#[path = "../../src/commands/setup/contract_floor.rs"]
+mod contract_floor;
+
 pub struct TestRepo {
     directory: TempDir,
 }
@@ -207,6 +210,44 @@ fn run_installed_mem(mem: &Path, run_dir: &Path, home: &Path, args: &[&str]) -> 
 
 pub fn mem_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_mem"))
+}
+
+/// `[MAJOR, MINOR, PATCH]` of this release, which tests expect to carry no
+/// pre-release or build label.
+pub fn release_numbers() -> [u64; 3] {
+    let release = env!("CARGO_PKG_VERSION");
+    release
+        .split('.')
+        .map(str::parse::<u64>)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()
+        .and_then(|numbers| numbers.try_into().ok())
+        .unwrap_or_else(|| panic!("release version {release} is not MAJOR.MINOR.PATCH"))
+}
+
+/// The first release of the contract floor (ADR 0009): `MAJOR.MINOR.0`.
+pub fn contract_floor_release() -> String {
+    let [major, minor] = contract_floor::CONTRACT_FLOOR;
+    format!("{major}.{minor}.0")
+}
+
+/// Whether this release is the floor release or a later one. A tree that
+/// prepares the floor release still carries the previous release's version.
+pub fn floor_released() -> bool {
+    let [major, minor, _] = release_numbers();
+    [major, minor] >= contract_floor::CONTRACT_FLOOR
+}
+
+/// The oldest version whose skill, policy block, and session hook this
+/// release accepts: the first release of the contract floor, or of this minor
+/// release while the tree prepares the floor release.
+pub fn oldest_accepted_skill_version() -> String {
+    let [major, minor, _] = release_numbers();
+    if floor_released() {
+        contract_floor_release()
+    } else {
+        format!("{major}.{minor}.0")
+    }
 }
 
 /// Build credential-shaped test data at runtime so source-tree secret scanners

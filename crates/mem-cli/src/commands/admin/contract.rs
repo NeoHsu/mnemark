@@ -83,8 +83,8 @@ impl MismatchAdvice {
 }
 
 /// The advice for a skill version that this release does not accept. A
-/// skill from an earlier patch of this minor release passes: the release
-/// keeps every contract that the skill relies on.
+/// skill from the first release of the contract floor up to this one passes:
+/// the release keeps every contract that the skill relies on (ADR 0009).
 fn incompatibility(skill_version: &str) -> Option<MismatchAdvice> {
     (!release_accepts(skill_version)).then(|| mismatch_advice(skill_version))
 }

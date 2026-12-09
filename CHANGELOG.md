@@ -15,7 +15,8 @@ that uses the store, after installing 0.12.0:
    installs the 0.12.0 skill and replaces the v6 policy block with v7 and the
    Claude Code hook with the prime gate. Until then, an agent's compatibility
    check reports the 0.11 skill as older than `mem`, and the agent continues
-   without memory.
+   without memory. Later releases accept the wiring that 0.12.0 installs, so
+   this step returns only when a changelog says the contract floor rose.
 3. Run `mem doctor` to confirm the store and the wiring.
 
 A store that syncs through Git needs 0.12.0 and its migration on every
@@ -118,14 +119,17 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   is reported with its field and rule ids, like any other field.
 - A merged semantic edge whose endpoint did not resolve now always waits for
   review, also when the other store had accepted it as an `AMBIGUOUS` edge.
-- `mem contract --skill-version` now accepts a skill from an earlier patch of
-  the same minor release, not only the exact version: a `0.12.3` binary
-  accepts `0.12.0` through `0.12.3`. A patch upgrade of `mem` no longer stops
-  every session at the gate until `mem setup` runs on each platform, and
-  `mem doctor` reports a policy block or session hook that pins such a version
-  as `ok`. A later patch, another minor release, and pre-releases still have
-  to match exactly. The report adds
-  `skill_compatibility.accepted_skill_versions`.
+- The session gate and `mem contract --skill-version` now accept a skill,
+  policy block, or session hook of any release back to the contract floor,
+  not only the exact version (ADR 0009). The floor is a minor release that
+  rises only when a release breaks what older agent text uses; 0.12.0 sets it
+  to 0.12, so a later `0.13.1` that keeps it accepts `0.12.0` through
+  `0.13.1`. Upgrading `mem` no longer stops every session at the gate until
+  `mem setup` runs on each platform, and `mem doctor` reports a policy block or
+  session hook in the range as `ok`. A version newer than `mem`, one from
+  before the floor, and pre-releases still have to match exactly. The report
+  adds `skill_compatibility.accepted_skill_versions`, whose `oldest` is the
+  floor's first release.
 - `mem sync` no longer holds the store lock while Git contacts the remote. It
   locks around the local checkpoint commit, releases the lock for `fetch`,
   locks again to merge what it fetched, and pushes with the lock released.
