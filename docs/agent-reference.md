@@ -219,6 +219,13 @@ release smoke, recovery, and benchmark protocols.
   version heading. Change the version with `scripts/bump-version.py <version>`,
   which edits every versioned surface together, and run
   `python3 scripts/check-skill-version.py` after changing any of them.
+- The bump rewrites every mention of the current version in the script's
+  `PINNED_FILES`, such as `README.md` and `docs/evaluation.md`, so text there
+  never names the current or the upcoming version as history. It refuses while
+  any other tracked file names the current version, except `CHANGELOG.md`,
+  `Cargo.lock`, and retained evidence in `evals/live/`: tests use a past
+  version such as `0.9.0`, and an untracked file escapes the check until it is
+  committed.
 - The running binary accepts agent wiring back to the contract floor in
   `crates/mem-cli/src/commands/setup/contract_floor.rs` (ADR 0009). A change
   that breaks the copy of the floor release's agent text in
