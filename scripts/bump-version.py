@@ -10,6 +10,8 @@ that entry for release qualification.
 
 Nothing is written unless every edit applies and no other tracked file still
 names the current version, so a new version pin cannot be skipped silently.
+Release history and retained live evidence under evals/live/, which records the
+version that produced it, keep their mentions.
 """
 
 from __future__ import annotations
@@ -59,6 +61,8 @@ EVAL_REFERENCE = "evals/agent-behavior-reference-v1.json"
 CHANGELOG = "CHANGELOG.md"
 # Files whose remaining mentions are release history or other packages.
 UNPINNED_FILES = frozenset({CHANGELOG, "Cargo.lock"})
+# Retained evidence records the version that produced it.
+UNPINNED_DIRECTORIES = ("evals/live/",)
 
 Replacement = str | Callable[[re.Match[str]], str]
 
@@ -300,7 +304,7 @@ def remaining_mentions(edits: Edits, old: str) -> list[str]:
     pattern = version_pattern(old)
     remaining = []
     for relative in tracked_files(edits.repo):
-        if relative in UNPINNED_FILES:
+        if relative in UNPINNED_FILES or relative.startswith(UNPINNED_DIRECTORIES):
             continue
         text = edits.updated.get(relative)
         if text is None:

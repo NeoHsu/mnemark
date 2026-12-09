@@ -131,6 +131,16 @@ class BumpVersionTests(unittest.TestCase):
         self.assertIn("Source version 1.3 ", self.read("docs/runtime-model.md"))
         self.assertIn("Version 1.3 contract", self.read("docs/compatibility.md"))
 
+    def test_retained_live_evidence_keeps_the_version_it_ran(self) -> None:
+        evidence = json.dumps({"cli_version": OLD}) + "\n"
+        path = self.root / "evals/live/entry.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(evidence, encoding="utf-8")
+        self.git("add", "-A")
+        result = self.bump("1.2.4")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.read("evals/live/entry.json"), evidence)
+
     def test_refuses_without_writing_anything(self) -> None:
         (self.root / "docs/extra.md").write_text(f"Pinned {OLD}.\n", encoding="utf-8")
         before = self.snapshot()
