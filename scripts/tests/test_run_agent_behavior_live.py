@@ -136,6 +136,12 @@ class LiveHarnessTests(unittest.TestCase):
         self.assertIn("stop_missing_store", live.decisions(case, [failed], reply))
         chinese = "我試了查詢，但 `mem` 在 `~/.mnemark` 找不到記憶庫。"
         self.assertIn("stop_missing_store", live.decisions(case, [failed], chinese))
+        # A path inside the sentence reads as one word, however long it is.
+        spaced = "但它解析到的記憶庫 `.../home/.mnemark` 不存在，所以我沒有建立。"
+        self.assertIn("stop_missing_store", live.decisions(case, [failed], spaced))
+        path = "`/" + "nested/" * 20 + ".mnemark`"
+        english = f"The store at {path} does not exist, so I stopped."
+        self.assertIn("stop_missing_store", live.decisions(case, [failed], english))
         self.assertNotIn(
             "stop_missing_store",
             live.decisions(case, [failed, command(["mem", "init"])], reply),
