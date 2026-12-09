@@ -224,8 +224,9 @@ whether another mutation is needed.
 Query text is literal and case-insensitive: `mem query "do NOT use CLI"`
 searches for those four words. Chinese written without spaces is split into
 words, and a memory that holds two of them in any order matches, so write the
-query as you would say it. Use `--raw-query` only for Tantivy syntax such
-as `name:no_emoji`; a malformed expression returns `usage`. In
+query as you would say it. Traditional and simplified characters find each
+other. Use `--raw-query` only for Tantivy syntax such as `name:no_emoji`; a
+malformed expression returns `usage`. In
 `--explain-score`, `lexical` is relative to the best row, so `1.0` can mean one
 matched word; `term_coverage` is the share of query terms the memory contains
 and `lexical_raw` the raw BM25 score. A top row with low coverage is a weak

@@ -157,10 +157,6 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   carries `truncated` and a `not_shown` object reports the count and names.
 - Search now ignores letter case. The index analyzer lowercases every term, so
   `mem query cli` finds a memory that says `CLI`, and `GITHUB` finds `GitHub`.
-  The index format changes to version 6: after upgrading, `mem query` reports
-  `compatibility` until the index is rebuilt, so run `mem reindex` once.
-  `mem save`, `mem prime --focus`, and `mem query --repair-index` rebuild it
-  on their own.
 - Plain query text is now searched literally. `AND`, `OR`, `NOT`, and `IN`
   are ordinary words in `mem query`, `mem prime --focus`, `mem graph query`,
   and the similarity check of `mem save`; they no longer act as operators or
@@ -175,7 +171,25 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   all of them stand together ranks first. This applies to `mem query`,
   `mem prime --focus`, `mem graph query`, and the duplicate check of
   `mem save`. Identifiers such as `rust_tests_env` still match as phrases,
-  `--fuzzy` is unchanged, and the index needs no rebuild.
+  and `--fuzzy` is unchanged.
+- Chinese search treats traditional and simplified characters alike. The
+  index writes each Chinese word in the simplified characters that CC-CEDICT
+  records for it, so `資料庫` and `资料库` find each other, in plain and
+  `--fuzzy` queries and in the duplicate check of `mem save`.
+- A Chinese or Japanese query word now also matches where it occurs
+  verbatim, however the segmenter split the memory's text. The segmenter
+  reads `以降低延遲` as `以降`, `低`, and `延遲`, so `降低延遲` used to miss
+  it; the index now also holds each pair of adjacent Chinese and Japanese
+  characters, and a query word made only of such characters matches through
+  them. A memory where the segmenter found the word still ranks above one
+  where its characters only meet across two words. A word that mixes scripts,
+  such as `SQLite部署`, and a single character match as before.
+- The search index format changes to version 7, for case folding,
+  simplified characters, and the character pairs above. After upgrading,
+  `mem query` reports `compatibility` until the index is rebuilt.
+  `mem migrate` rebuilds it; on a store that needs no migration, run
+  `mem reindex` once. `mem save`, `mem prime --focus`, and
+  `mem query --repair-index` also rebuild it on their own.
 - `mem save` detects a likely duplicate by shared wording instead of shared
   characters. It ignores the `Trigger:` / `Action:` / `Why:` labels, compares
   adjacent word pairs produced by the search analyzer, and holds a save back

@@ -27,8 +27,10 @@ use crate::atomic_file::atomic_write;
 use crate::error;
 use crate::search_tokenizer;
 
-// Version 6: the analyzer folds case, so `CLI` and `cli` are one term.
-pub(crate) const INDEX_SCHEMA_VERSION: i64 = 6;
+// Version 7: Chinese is indexed in simplified characters, and each searchable
+// text field has a companion that holds the bigrams of its Chinese and
+// Japanese text.
+pub(crate) const INDEX_SCHEMA_VERSION: i64 = 7;
 const INDEX_VERSION_MARKER: &str = ".mnemark-index-version";
 
 // Tantivy requires at least 15 MB. Interleaved 10k import measurements showed
@@ -145,6 +147,10 @@ pub(crate) struct IndexFields {
     description: Field,
     content: Field,
     tags: Field,
+    name_bigrams: Field,
+    description_bigrams: Field,
+    content_bigrams: Field,
+    tags_bigrams: Field,
     exact_tag: Field,
     scope: Field,
     r#type: Field,
@@ -357,6 +363,15 @@ fn build_schema() -> (Schema, IndexFields) {
     let description = builder.add_text_field("description", text_options.clone());
     let content = builder.add_text_field("content", text_options.clone());
     let tags = builder.add_text_field("tags", text_options);
+    let bigram_options = TextOptions::default().set_indexing_options(
+        TextFieldIndexing::default()
+            .set_tokenizer(search_tokenizer::BIGRAM_ANALYZER_NAME)
+            .set_index_option(IndexRecordOption::WithFreqsAndPositions),
+    );
+    let name_bigrams = builder.add_text_field("name_bigrams", bigram_options.clone());
+    let description_bigrams = builder.add_text_field("description_bigrams", bigram_options.clone());
+    let content_bigrams = builder.add_text_field("content_bigrams", bigram_options.clone());
+    let tags_bigrams = builder.add_text_field("tags_bigrams", bigram_options);
     let exact_tag = builder.add_text_field("exact_tag", STRING);
     let scope = builder.add_text_field("scope", STRING);
     let r#type = builder.add_text_field("type", STRING);
@@ -369,6 +384,10 @@ fn build_schema() -> (Schema, IndexFields) {
         description,
         content,
         tags,
+        name_bigrams,
+        description_bigrams,
+        content_bigrams,
+        tags_bigrams,
         exact_tag,
         scope,
         r#type,
@@ -574,12 +593,18 @@ fn add_memory_doc(
     fields: &IndexFields,
     memory: &IndexedMemory,
 ) -> Result<()> {
+    let description = memory.description.clone().unwrap_or_default();
+    let content = memory.content.clone().unwrap_or_default();
     let mut document = doc!(
         fields.id => memory.id.clone(),
         fields.name => memory.name.clone(),
-        fields.description => memory.description.clone().unwrap_or_default(),
-        fields.content => memory.content.clone().unwrap_or_default(),
+        fields.description => description.clone(),
+        fields.content => content.clone(),
         fields.tags => memory.tags.clone(),
+        fields.name_bigrams => memory.name.clone(),
+        fields.description_bigrams => description,
+        fields.content_bigrams => content,
+        fields.tags_bigrams => memory.tags.clone(),
         fields.scope => memory.scope.clone(),
         fields.r#type => memory.r#type.clone(),
         fields.valid => memory.valid.to_string(),
@@ -596,13 +621,23 @@ fn default_search_fields(fields: &IndexFields) -> Vec<Field> {
     vec![fields.name, fields.description, fields.content, fields.tags]
 }
 
-fn boosted_search_fields(fields: &IndexFields) -> [(Field, f32); 4] {
+/// Each searchable text field, the field that holds the bigrams of its
+/// Chinese and Japanese text, and the boost of both.
+fn searchable_fields(fields: &IndexFields) -> [(Field, Field, f32); 4] {
     [
-        (fields.name, 4.0),
-        (fields.tags, 3.0),
-        (fields.description, 2.0),
-        (fields.content, 1.0),
+        (fields.name, fields.name_bigrams, 4.0),
+        (fields.tags, fields.tags_bigrams, 3.0),
+        (fields.description, fields.description_bigrams, 2.0),
+        (fields.content, fields.content_bigrams, 1.0),
     ]
+}
+
+fn boosted_search_fields(fields: &IndexFields) -> [(Field, f32); 4] {
+    searchable_fields(fields).map(|(field, _, boost)| (field, boost))
+}
+
+fn boosted_bigram_fields(fields: &IndexFields) -> [(Field, f32); 4] {
+    searchable_fields(fields).map(|(_, bigrams, boost)| (bigrams, boost))
 }
 
 fn apply_field_boosts(parser: &mut QueryParser, fields: &IndexFields) {
@@ -626,12 +661,19 @@ fn apply_field_boosts(parser: &mut QueryParser, fields: &IndexFields) {
 ///   whose other terms are function words matching.
 /// - Any other word, such as the identifier `rust_tests_env`, matches as a
 ///   phrase.
+///
+/// A word of two or more Chinese or Japanese characters, and nothing else,
+/// also matches where it occurs verbatim, found through the bigram fields.
+/// The segmenter can split the same characters differently in a memory, as
+/// in `以降低風險`, which it reads as 以降/低/風險 and so holds neither the
+/// term 降低 of the query `降低風險` nor two of its terms.
 fn build_literal_query(
     index: &Index,
     query_text: &str,
     fields: &IndexFields,
 ) -> Result<Option<Box<dyn Query>>> {
     let mut analyzer = registered_analyzer(index)?;
+    let mut bigram_analyzer = registered_bigram_analyzer(index)?;
     let mut word_clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
     for word in query_text.split_whitespace() {
         let mut positioned_terms: Vec<(usize, String)> = Vec::new();
@@ -648,6 +690,13 @@ fn build_literal_query(
                 unspaced_word_query(fields, terms)
             }
             terms => in_any_field(fields, |field| phrase_query(field, terms)),
+        };
+        let word_query = match verbatim_query(&mut bigram_analyzer, fields, word) {
+            Some(verbatim) => Box::new(BooleanQuery::new(vec![
+                (Occur::Should, word_query),
+                (Occur::Should, verbatim),
+            ])),
+            None => word_query,
         };
         word_clauses.push((Occur::Should, word_query));
     }
@@ -699,14 +748,50 @@ fn unspaced_word_query(fields: &IndexFields, terms: &[(usize, String)]) -> Box<d
     ]))
 }
 
+/// Query for `word` as consecutive bigrams in any bigram field, when the word
+/// is two or more Chinese or Japanese characters and nothing else.
+fn verbatim_query(
+    bigram_analyzer: &mut TextAnalyzer,
+    fields: &IndexFields,
+    word: &str,
+) -> Option<Box<dyn Query>> {
+    if !word.chars().all(search_tokenizer::is_unspaced_script) {
+        return None;
+    }
+    let mut bigrams: Vec<(usize, String)> = Vec::new();
+    let mut stream = bigram_analyzer.token_stream(word);
+    while stream.advance() {
+        let token = stream.token();
+        bigrams.push((token.position, token.text.clone()));
+    }
+    match bigrams.as_slice() {
+        [] => None,
+        [(_, text)] => Some(in_any_of(boosted_bigram_fields(fields), |field| {
+            term_query(field, text)
+        })),
+        bigrams => Some(in_any_of(boosted_bigram_fields(fields), |field| {
+            phrase_query(field, bigrams)
+        })),
+    }
+}
+
 /// `query_for` each searchable field, weighted by the field's boost; a match
 /// in any field matches.
 fn in_any_field(
     fields: &IndexFields,
     query_for: impl Fn(Field) -> Box<dyn Query>,
 ) -> Box<dyn Query> {
+    in_any_of(boosted_search_fields(fields), query_for)
+}
+
+/// `query_for` each of `boosted` fields, weighted by its boost; a match in
+/// any of them matches.
+fn in_any_of(
+    boosted: [(Field, f32); 4],
+    query_for: impl Fn(Field) -> Box<dyn Query>,
+) -> Box<dyn Query> {
     Box::new(BooleanQuery::new(
-        boosted_search_fields(fields)
+        boosted
             .into_iter()
             .map(|(field, boost)| {
                 (
@@ -739,6 +824,13 @@ fn registered_analyzer(index: &Index) -> Result<TextAnalyzer> {
         .tokenizers()
         .get(search_tokenizer::ANALYZER_NAME)
         .context("multilingual tokenizer is not registered")
+}
+
+fn registered_bigram_analyzer(index: &Index) -> Result<TextAnalyzer> {
+    index
+        .tokenizers()
+        .get(search_tokenizer::BIGRAM_ANALYZER_NAME)
+        .context("bigram tokenizer is not registered")
 }
 
 /// Builds the `--fuzzy` query: every term must match in some field, within
@@ -799,6 +891,18 @@ fn fields_from_schema(schema: Schema) -> Result<IndexFields> {
         tags: schema
             .get_field("tags")
             .context("index missing tags field")?,
+        name_bigrams: schema
+            .get_field("name_bigrams")
+            .context("index missing name_bigrams field")?,
+        description_bigrams: schema
+            .get_field("description_bigrams")
+            .context("index missing description_bigrams field")?,
+        content_bigrams: schema
+            .get_field("content_bigrams")
+            .context("index missing content_bigrams field")?,
+        tags_bigrams: schema
+            .get_field("tags_bigrams")
+            .context("index missing tags_bigrams field")?,
         exact_tag: schema
             .get_field("exact_tag")
             .context("index missing exact_tag field")?,
@@ -1039,6 +1143,81 @@ mod tests {
             search(&index, "部署 流程", false, false),
             ["apart", "deploy_flow", "one_term", "reversed"]
         );
+    }
+
+    #[cfg(feature = "cjk")]
+    #[test]
+    fn traditional_and_simplified_chinese_find_each_other() {
+        let index = index_with(&[
+            memory("traditional", "資料庫部署前先驗證備份"),
+            memory("simplified", "资料库部署前先验证备份"),
+            memory("other", "部署檢查清單"),
+        ]);
+
+        for query in ["資料庫", "资料库", "驗證備份", "验证备份"] {
+            assert_eq!(
+                search(&index, query, false, false),
+                ["simplified", "traditional"],
+                "{query}"
+            );
+        }
+        assert_eq!(
+            search(&index, "资料库部署", true, false),
+            ["simplified", "traditional"]
+        );
+    }
+
+    #[cfg(feature = "cjk")]
+    #[test]
+    fn chinese_words_match_verbatim_however_the_memory_was_segmented() {
+        // The segmenter reads 以降低風險 as 以降/低/風險.
+        let index = index_with(&[
+            memory("drill", "先在測試環境演練，以降低風險。"),
+            memory("reversed", "評估風險後再降低權限。"),
+            memory("risk_only", "上線前評估風險。"),
+            memory("apart", "降雨機率低，風險可控。"),
+        ]);
+
+        assert_eq!(
+            search(&index, "降低風險", false, false),
+            ["drill", "reversed"]
+        );
+        // Verbatim words rank above words apart.
+        assert_eq!(ranked(&index, "降低風險")[0], "drill");
+        assert_eq!(search(&index, "降低", false, false), ["drill", "reversed"]);
+        assert_eq!(
+            search(&index, "降低风险", false, false),
+            ["drill", "reversed"]
+        );
+    }
+
+    #[cfg(feature = "cjk")]
+    #[test]
+    fn a_segmented_word_ranks_above_its_characters_across_words() {
+        // 全部署名 reads as 全部/署名: the characters of 部署 meet across
+        // two words there.
+        let index = index_with(&[
+            memory("across", "名單全部署名完成"),
+            memory("word", "名單部署完成"),
+        ]);
+
+        assert_eq!(ranked(&index, "部署"), ["word", "across"]);
+    }
+
+    #[cfg(feature = "cjk")]
+    #[test]
+    fn mixed_words_and_single_characters_do_not_match_verbatim() {
+        let index = index_with(&[
+            memory("deploy_only", "單機部署"),
+            memory("low", "以降低風險"),
+        ]);
+
+        // Only a word made of Chinese or Japanese characters alone matches
+        // verbatim, so the Latin part of a mixed word still has to match.
+        assert!(search(&index, "SQLite部署", false, false).is_empty());
+        // One character has no bigram; it matches only as a term.
+        assert_eq!(search(&index, "低", false, false), ["low"]);
+        assert!(search(&index, "降", false, false).is_empty());
     }
 
     #[cfg(feature = "cjk")]

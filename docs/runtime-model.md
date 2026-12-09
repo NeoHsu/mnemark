@@ -141,7 +141,12 @@ mem reindex
 ```
 
 The multilingual tokenizer uses `lindera` with embedded CC-CEDICT for Chinese
-tokenization and a local Tantivy tokenizer adapter.
+tokenization and a local Tantivy tokenizer adapter. It writes each Chinese
+word in the simplified characters that CC-CEDICT records for it, so
+traditional and simplified text index the same terms. Each searchable field
+also has a companion that holds the bigrams of its Chinese and Japanese text,
+which lets a query word match verbatim where the segmenter split the memory's
+text differently.
 
 ## Command effects
 

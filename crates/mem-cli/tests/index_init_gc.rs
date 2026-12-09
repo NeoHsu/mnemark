@@ -10,7 +10,7 @@ use crate::support::{TestRepo, TestRuntimeStore, mem_bin, temp_path};
 
 const INDEX_VERSION_MARKER: &str = "index/search/.mnemark-index-version";
 // Mirrors `INDEX_SCHEMA_VERSION` in `mem-core`; a tokenizer change bumps both.
-const CURRENT_INDEX_VERSION_MARKER: &str = "6\n";
+const CURRENT_INDEX_VERSION_MARKER: &str = "7\n";
 
 fn canonical_display(path: impl AsRef<std::path::Path>) -> String {
     fs::canonicalize(path)
