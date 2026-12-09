@@ -60,6 +60,26 @@ With `--json-errors`, stderr is one `error-v1` object. Required fields are
 `index_stale_after_write` is not permission to repeat the mutation. Inspect the
 durable result and run the returned recovery command first.
 
+The failures that keep a session from reading memory carry
+`details.recommended_action`, `details.update_command`, and
+`details.requires_approval`: `version_mismatch`, `not_found` for a missing
+store, and `compatibility` for a store schema that `mem` cannot read as it is.
+`update_command` is the exact command that starts the fix, or null where the
+fix is no `mem` command or the right one depends on what the user intends:
+
+| Failure | Code | `update_command` |
+| --- | --- | --- |
+| Skill older than `mem` | `version_mismatch` | `mem setup <platform>` |
+| `mem` older than the skill | `version_mismatch` | null: upgrade `mem` |
+| No store at the resolved root | `not_found` | null: check the root with `mem config show` before `mem init` |
+| Older schema, or a compatibility repair | `compatibility` | `mem migrate --dry-run` |
+| Schema newer than `mem` | `compatibility` | null: upgrade `mem` |
+
+`requires_approval` is always `true`. Each fix changes the installed wiring,
+the store, the configuration that selects it, or the binary, so an agent runs
+it only after the user approves it. `mem prime --skill-version <VERSION>`
+reports these failures as the session gate.
+
 `busy` is the only classification with `retryable: true`. A command that
 needs the store lock waits for it up to `--lock-timeout` seconds (30 by
 default, `0` to fail at once; also `MNEMARK_LOCK_TIMEOUT`) and then fails with

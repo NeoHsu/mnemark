@@ -84,6 +84,17 @@ fn classified(code: ErrorCode, message: impl Into<String>) -> Error {
     .into()
 }
 
+/// A failure that repeating the command cannot get past, with `details`.
+fn detailed(code: ErrorCode, message: impl Into<String>, details: Value) -> Error {
+    MnemarkError {
+        code,
+        message: message.into(),
+        details: Some(details),
+        retryable: false,
+    }
+    .into()
+}
+
 /// A failure that repeating the same command can get past, because another
 /// process held what this one needed.
 pub fn busy(message: impl Into<String>, details: Value) -> Error {
@@ -100,6 +111,11 @@ pub fn compatibility(message: impl Into<String>) -> Error {
     classified(ErrorCode::Compatibility, message)
 }
 
+/// A compatibility failure that also reports structured `details`.
+pub fn compatibility_with_details(message: impl Into<String>, details: Value) -> Error {
+    detailed(ErrorCode::Compatibility, message, details)
+}
+
 pub fn conflict(message: impl Into<String>) -> Error {
     classified(ErrorCode::Conflict, message)
 }
@@ -112,19 +128,18 @@ pub fn not_found(message: impl Into<String>) -> Error {
     classified(ErrorCode::NotFound, message)
 }
 
+/// A missing store or record that also reports structured `details`.
+pub fn not_found_with_details(message: impl Into<String>, details: Value) -> Error {
+    detailed(ErrorCode::NotFound, message, details)
+}
+
 pub fn safety_violation(message: impl Into<String>) -> Error {
     classified(ErrorCode::SafetyViolation, message)
 }
 
 /// A safety violation that also reports structured `details`.
 pub fn safety_violation_with_details(message: impl Into<String>, details: Value) -> Error {
-    MnemarkError {
-        code: ErrorCode::SafetyViolation,
-        message: message.into(),
-        details: Some(details),
-        retryable: false,
-    }
-    .into()
+    detailed(ErrorCode::SafetyViolation, message, details)
 }
 
 pub fn usage(message: impl Into<String>) -> Error {
@@ -162,14 +177,26 @@ mod tests {
         assert_eq!(plain.details(), None);
         assert!(!plain.retryable());
 
-        let detailed =
-            safety_violation_with_details("unsafe", serde_json::json!({"rules": ["jwt"]}));
-        let detailed = detailed.downcast_ref::<MnemarkError>().expect("classified");
-        assert_eq!(detailed.code(), ErrorCode::SafetyViolation);
-        assert_eq!(
-            detailed.details(),
-            Some(&serde_json::json!({"rules": ["jwt"]}))
-        );
+        let details = serde_json::json!({"rules": ["jwt"]});
+        for (error, code) in [
+            (
+                safety_violation_with_details("unsafe", details.clone()),
+                ErrorCode::SafetyViolation,
+            ),
+            (
+                compatibility_with_details("old", details.clone()),
+                ErrorCode::Compatibility,
+            ),
+            (
+                not_found_with_details("missing", details.clone()),
+                ErrorCode::NotFound,
+            ),
+        ] {
+            let error = error.downcast_ref::<MnemarkError>().expect("classified");
+            assert_eq!(error.code(), code);
+            assert_eq!(error.details(), Some(&details));
+            assert!(!error.retryable());
+        }
     }
 
     #[test]

@@ -12,7 +12,8 @@ fn json(output: &str) -> serde_json::Value {
 fn read_commands_never_initialize_migrate_or_repair_implicitly() {
     let missing = TestRepo::new("read-contract-missing");
     let error = missing.run_fail(&["query", "anything", "--no-touch"]);
-    assert!(error.contains("run `mem init` explicitly"));
+    assert!(error.contains("no memory store at"), "{error}");
+    assert!(error.contains("mem config show"), "{error}");
     assert!(!missing.join("memory.db").exists());
 
     let old = TestRepo::new("read-contract-old-schema");
@@ -22,7 +23,7 @@ fn read_commands_never_initialize_migrate_or_repair_implicitly() {
         .expect("set old schema");
     drop(conn);
     let error = old.run_fail(&["prime"]);
-    assert!(error.contains("requires explicit migration"));
+    assert!(error.contains("store schema v4 is older than"), "{error}");
     let conn = Connection::open(old.join("memory.db")).expect("reopen old store");
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))

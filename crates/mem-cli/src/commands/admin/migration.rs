@@ -4,9 +4,7 @@ pub(crate) fn cmd_migrate(app: &App, args: MigrateArgs) -> Result<()> {
     let current = app.schema_version()?;
     let target = mem_core::db::supported_schema_version();
     if current > target {
-        return Err(mem_core::error::compatibility(format!(
-            "database schema v{current} is newer than this binary supports (v{target})"
-        )));
+        return Err(mem_core::app::newer_schema_error(current, target));
     }
     if args.dry_run {
         let compatibility_required = if current == target {

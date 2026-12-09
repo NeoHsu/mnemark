@@ -18,6 +18,60 @@ use crate::error;
 
 const MEMORY_SCHEMA: &str = include_str!("../../../schema/memory-schema.sql");
 
+/// Previews the migration that a store with an older schema, or one that
+/// needs a compatibility repair, requires before this binary reads it.
+const MIGRATION_PREVIEW: &str = "mem migrate --dry-run";
+
+/// Details for a failure that keeps a store from being read: what to do, and
+/// the command that starts it when one does. Every such fix changes the
+/// store, the configuration that selects it, or the binary, so it waits for
+/// the user's approval.
+fn store_fix(
+    recommended_action: impl Into<String>,
+    update_command: Option<&str>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "recommended_action": recommended_action.into(),
+        "update_command": update_command,
+        "requires_approval": true,
+    })
+}
+
+/// The error for a store whose schema is newer than this binary reads.
+/// Nothing migrates a store back, so only a newer `mem` can read it.
+pub fn newer_schema_error(actual: i64, supported: i64) -> anyhow::Error {
+    error::compatibility_with_details(
+        format!(
+            "store schema v{actual} is newer than the v{supported} that this mem reads; \
+             upgrade mem to the release that wrote the store"
+        ),
+        store_fix(
+            format!(
+                "upgrade mem, with the installer that manages it, to a release that reads \
+                 schema v{actual}; if it is already upgraded, restart the agent so that PATH \
+                 resolves the new binary"
+            ),
+            None,
+        ),
+    )
+}
+
+/// The error for a store that `mem migrate` must update before this binary
+/// reads it. A store that syncs through Git reaches every machine that syncs
+/// it, and an older release rejects the migrated schema.
+fn migration_required(message: String) -> anyhow::Error {
+    error::compatibility_with_details(
+        message,
+        store_fix(
+            "back up the store, preview the migration with `mem migrate --dry-run`, and run \
+             `mem migrate` once the user approves its plan. If the store syncs through Git, \
+             upgrade mem on every machine that syncs it first, and migrate each one before it \
+             next runs `mem sync`",
+            Some(MIGRATION_PREVIEW),
+        ),
+    )
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoreSource {
     CliOverride,
@@ -116,25 +170,45 @@ impl App {
             .context("read database schema version")
     }
 
+    /// The error for a root that holds no store. An agent's environment can
+    /// resolve a different root than the user's shell, where `mem init` would
+    /// start a second, empty store, so the fix checks the root first.
+    fn store_not_found(&self) -> anyhow::Error {
+        error::not_found_with_details(
+            format!(
+                "no memory store at {}; run `mem config show` to check which root mem \
+                 resolved and why, and run `mem init` only if that root is the intended one",
+                self.root.display()
+            ),
+            store_fix(
+                "run `mem config show` to see the store root that mem resolved and the \
+                 setting that selected it. If it is not the root the user expects, as when \
+                 the agent's environment differs from the user's shell, correct that setting \
+                 instead of creating a store. Run `mem init` only when that root is the \
+                 intended one and holds no store yet",
+                None,
+            ),
+        )
+    }
+
+    /// Fails unless the store exists and this binary reads its schema as it
+    /// is. Each failure names its cause and its fix, in the message and in
+    /// the error's details, and changes nothing.
     pub fn require_schema(&self) -> Result<()> {
         if !self.db_path.exists() {
-            return Err(error::not_found(format!(
-                "memory store not found at {}; run `mem init` explicitly",
-                self.db_path.display()
-            )));
+            return Err(self.store_not_found());
         }
         let actual = self.schema_version()?;
         let supported = supported_schema_version();
         if actual < supported {
-            return Err(error::compatibility(format!(
-                "database schema v{actual} requires explicit migration to v{supported}; \
-                 back up the store and run `mem migrate --dry-run`, then `mem migrate`"
+            return Err(migration_required(format!(
+                "store schema v{actual} is older than the v{supported} that this mem reads; \
+                 back up the store, then run `mem migrate --dry-run` and `mem migrate`. If \
+                 the store syncs through Git, upgrade mem on every machine that syncs it first"
             )));
         }
         if actual > supported {
-            return Err(error::compatibility(format!(
-                "database schema v{actual} is newer than this binary supports (v{supported})"
-            )));
+            return Err(newer_schema_error(actual, supported));
         }
         let conn = self.read_conn()?;
         let has_store_id: bool = conn
@@ -145,14 +219,16 @@ impl App {
             )
             .unwrap_or(false);
         if !has_store_id {
-            return Err(error::compatibility(
-                "store identity metadata is missing; run `mem migrate` explicitly to repair it",
+            return Err(migration_required(
+                "store identity metadata is missing; back up the store, then run \
+                 `mem migrate --dry-run` and `mem migrate` to repair it"
+                    .to_string(),
             ));
         }
         if schema_compatibility_required(&conn)? {
-            return Err(error::compatibility(format!(
-                "database schema v{actual} requires explicit compatibility repair; \
-                 run `mem migrate --dry-run`, then `mem migrate`"
+            return Err(migration_required(format!(
+                "store schema v{actual} needs a compatibility repair before this mem reads \
+                 it; back up the store, then run `mem migrate --dry-run` and `mem migrate`"
             )));
         }
         validate_store_schema_objects(&conn)
@@ -162,17 +238,12 @@ impl App {
 
     pub fn migrate(&self) -> Result<Option<PathBuf>> {
         if !self.db_path.exists() {
-            return Err(error::not_found(format!(
-                "memory store not found at {}; run `mem init` explicitly",
-                self.db_path.display()
-            )));
+            return Err(self.store_not_found());
         }
         let current = self.schema_version()?;
         let supported = supported_schema_version();
         if current > supported {
-            return Err(error::compatibility(format!(
-                "database schema v{current} is newer than this binary supports (v{supported})"
-            )));
+            return Err(newer_schema_error(current, supported));
         }
         if current == supported {
             let conn = self.read_conn()?;
@@ -273,10 +344,7 @@ impl App {
 
     pub fn read_conn(&self) -> Result<Connection> {
         if !validate_database_path(&self.db_path)? {
-            return Err(error::not_found(format!(
-                "memory store not found at {}; run `mem init` explicitly",
-                self.db_path.display()
-            )));
+            return Err(self.store_not_found());
         }
         let conn = open_read_only_database(&self.db_path)?;
         conn.execute_batch("PRAGMA foreign_keys = ON;")?;

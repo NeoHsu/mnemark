@@ -61,6 +61,22 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   contains, reported for plain queries only; `lexical_raw` is the unnormalized
   BM25 score.
 
+- Added `mem prime --skill-version <VERSION>`, the session gate. It checks
+  the skill version by the rule of `mem contract --skill-version`, before it
+  reads configuration or store data; then that the store exists; then that
+  `mem` reads its schema as it is. A failure prints no context and exits
+  non-zero with an error that names its cause and its fix: `version_mismatch`
+  with exit code 2, `not_found` with exit code 4 for a missing store, or
+  `compatibility` with exit code 2 for a schema to migrate or one newer than
+  `mem`. Without the option, prime behaves as before, including exit code 0
+  and a notice for a missing store.
+- Added `details.recommended_action`, `details.update_command`, and
+  `details.requires_approval` to the errors that every command returns for a
+  missing store and for a schema that `mem` cannot read as it is, and
+  `details.requires_approval` to `version_mismatch`. `requires_approval` is
+  always `true`: run `update_command`, or the fix that `recommended_action`
+  names, only after the user approves it.
+
 - Added `details.field` and `details.rules` to the `safety_violation` error
   of a write that holds a secret-like value. `rules` lists the identifiers of
   the detection rules that matched, such as `keyword_assignment` or
@@ -180,6 +196,16 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   `not_found` with exit code 4. A merge database that is too large returns
   `usage`, one with an unsupported schema `compatibility`, and one that fails
   SQLite `quick_check` `integrity`.
+- The errors for a missing store and for a store schema that `mem` cannot
+  read now name the fix. A missing store, reported as `no memory store at
+  <root>`, points to `mem config show` before `mem init` and suggests no
+  command: an agent's environment can resolve another root than the user's
+  shell, where `mem init` would start a second, empty store. An older schema,
+  reported as `store schema vN is older than the vM that this mem reads`, and
+  a store that needs a compatibility repair point to `mem migrate --dry-run`
+  and warn that every machine that syncs the store through Git must upgrade
+  first. A newer schema asks for a newer `mem`. `mem migrate` reports a newer
+  schema in the same words.
 - `mem import` now rejects a record with an unknown type, source, or
   confidence with a message that lists the accepted values. It reported only
   `insert memory` before.

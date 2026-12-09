@@ -163,7 +163,10 @@ pub(crate) fn cmd_prime(app: &App, args: PrimeArgs, proposal_hint: Option<&str>)
             "prime --focus cannot exceed 1000 characters",
         ));
     }
-    if !app.db_path.exists() {
+    // Plain prime reports a missing store and succeeds. The session gate
+    // fails instead, with the error that names the fix, so that an agent
+    // learns why memory is unavailable.
+    if args.skill_version.is_none() && !app.db_path.exists() {
         let rendered = match args.format {
             PrimeFormat::Text => format!(
                 "mnemark: no memory store at {} (run `mem init`)\n",

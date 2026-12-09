@@ -145,6 +145,15 @@ fn run(cli: Cli) -> Result<()> {
         Command::Operation { command } => return cmd_operation(command),
         command => command,
     };
+    // The session gate, like `mem contract`, judges the skill version before
+    // it reads any configuration or store data.
+    if let Command::Prime(PrimeArgs {
+        skill_version: Some(skill_version),
+        ..
+    }) = &command
+    {
+        require_compatible_skill(skill_version)?;
+    }
 
     // An operator's proposal hint makes the guard mandatory for every
     // store-facing command.

@@ -140,6 +140,12 @@ pub(crate) struct PrimeArgs {
         help = "Output format"
     )]
     pub(crate) format: PrimeFormat,
+    #[arg(
+        long,
+        value_name = "VERSION",
+        help = "Gate a session: fail unless mem accepts this skill version and the store is ready"
+    )]
+    pub(crate) skill_version: Option<String>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]

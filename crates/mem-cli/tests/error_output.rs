@@ -43,8 +43,11 @@ fn json_errors_classify_missing_stores() {
         error["message"]
             .as_str()
             .expect("message")
-            .contains("memory store not found")
+            .contains("no memory store at")
     );
+    // `mem init` could start a second store, so no command is suggested.
+    assert!(error["details"]["update_command"].is_null());
+    assert_eq!(error["details"]["requires_approval"], true);
 }
 
 #[test]

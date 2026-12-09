@@ -284,6 +284,7 @@ fn skill_version_gate_fails_before_store_discovery() {
     assert_eq!(stderr["code"], "version_mismatch");
     assert_eq!(stderr["retryable"], false);
     assert_eq!(stderr["details"]["update_command"], "mem setup <platform>");
+    assert_eq!(stderr["details"]["requires_approval"], true);
     assert!(
         stderr["message"]
             .as_str()

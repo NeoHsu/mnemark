@@ -10,7 +10,7 @@ mod schema;
 mod stats;
 
 pub(crate) use audit::{audit_report, cmd_audit};
-pub(crate) use contract::cmd_contract;
+pub(crate) use contract::{cmd_contract, require_compatible_skill};
 pub(crate) use gc::cmd_gc;
 pub(crate) use history::cmd_history;
 pub(crate) use migration::cmd_migrate;

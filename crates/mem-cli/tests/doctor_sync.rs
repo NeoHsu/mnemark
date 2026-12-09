@@ -403,7 +403,7 @@ fn doctor_sends_an_unmigrated_store_to_migrate_instead_of_reindex() {
 
     // `mem reindex` refuses this store, so it was the wrong advice.
     let error = store.run_fail(&["reindex"]);
-    assert!(error.contains("requires explicit migration"), "{error}");
+    assert!(error.contains("store schema v5 is older than"), "{error}");
 }
 
 #[test]

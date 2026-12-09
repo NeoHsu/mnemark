@@ -114,7 +114,10 @@ pub(crate) fn version_mismatch_error(
             "skill_version": skill_version,
             "compatible": false,
             "recommended_action": recommended_action,
-            "update_command": update_command
+            "update_command": update_command,
+            // Every fix changes the installed wiring or the binary, so an
+            // agent runs one only after the user approves it.
+            "requires_approval": true
         }),
     )
 }

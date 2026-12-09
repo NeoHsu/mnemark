@@ -71,13 +71,37 @@ fn mismatch_advice(skill_version: &str) -> MismatchAdvice {
     }
 }
 
+impl MismatchAdvice {
+    fn into_error(self, skill_version: &str) -> anyhow::Error {
+        version_mismatch_error(
+            skill_version,
+            self.message,
+            &self.recommended_action,
+            self.update_command,
+        )
+    }
+}
+
+/// The advice for a skill version that this release does not accept. A
+/// skill from an earlier patch of this minor release passes: the release
+/// keeps every contract that the skill relies on.
+fn incompatibility(skill_version: &str) -> Option<MismatchAdvice> {
+    (!release_accepts(skill_version)).then(|| mismatch_advice(skill_version))
+}
+
+/// Fails with the `version_mismatch` error of `mem contract --skill-version`
+/// unless this release accepts `skill_version`. Reads no configuration or
+/// store data.
+pub(crate) fn require_compatible_skill(skill_version: &str) -> Result<()> {
+    match incompatibility(skill_version) {
+        Some(advice) => Err(advice.into_error(skill_version)),
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn cmd_contract(args: ContractArgs) -> Result<()> {
     let skill_version = args.skill_version.as_deref();
-    // A skill from an earlier patch of this minor release passes the gate:
-    // the release keeps every contract that the skill relies on.
-    let advice = skill_version
-        .filter(|version| !release_accepts(version))
-        .map(mismatch_advice);
+    let advice = skill_version.and_then(incompatibility);
     let (oldest_accepted, newest_accepted) = accepted_range();
     let skill_compatibility = skill_version.map(|skill_version| {
         json!({
@@ -135,12 +159,7 @@ pub(crate) fn cmd_contract(args: ContractArgs) -> Result<()> {
     }))?;
 
     match (skill_version, advice) {
-        (Some(skill_version), Some(advice)) => Err(version_mismatch_error(
-            skill_version,
-            advice.message,
-            &advice.recommended_action,
-            advice.update_command,
-        )),
+        (Some(skill_version), Some(advice)) => Err(advice.into_error(skill_version)),
         _ => Ok(()),
     }
 }

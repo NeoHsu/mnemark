@@ -1,4 +1,8 @@
 use std::fs;
+use std::process::Command;
+
+use rusqlite::Connection;
+use serde_json::json;
 
 use crate::support::TestRuntimeStore;
 
@@ -269,6 +273,231 @@ fn prime_without_store_reports_and_succeeds() {
     let output = store.run(&["prime"]);
     assert!(output.contains("no memory store"), "message: {output}");
     assert!(output.contains("mem init"), "hint: {output}");
+}
+
+/// The exit code, stdout, and JSON error of a `--json-errors` run, with null
+/// for an empty stderr.
+fn gate_output(mut command: Command) -> (Option<i32>, String, serde_json::Value) {
+    let output = command.output().expect("run the prime gate");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let error = if stderr.trim().is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_str(stderr.trim())
+            .unwrap_or_else(|error| panic!("expected one JSON error, got {stderr:?}: {error}"))
+    };
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        error,
+    )
+}
+
+/// Runs the session gate on `store` for a skill of `skill_version`.
+fn prime_gate(
+    store: &TestRuntimeStore,
+    skill_version: &str,
+) -> (Option<i32>, String, serde_json::Value) {
+    gate_output(store.command(&[
+        "--json-errors",
+        "--read-only",
+        "prime",
+        "--skill-version",
+        skill_version,
+    ]))
+}
+
+/// This release and the first patch of its minor release, the skill versions
+/// that the gate accepts.
+fn accepted_skill_versions() -> [String; 2] {
+    let release = env!("CARGO_PKG_VERSION");
+    let mut numbers = release.split('.');
+    let (major, minor) = (
+        numbers.next().expect("major"),
+        numbers.next().expect("minor"),
+    );
+    [release.to_string(), format!("{major}.{minor}.0")]
+}
+
+fn set_schema_version(store: &TestRuntimeStore, version: i64) {
+    let conn = Connection::open(store.home().join("memory.db")).expect("open store");
+    conn.pragma_update(None, "user_version", version)
+        .expect("set schema version");
+}
+
+fn schema_version(store: &TestRuntimeStore) -> i64 {
+    let conn = Connection::open(store.home().join("memory.db")).expect("open store");
+    conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+        .expect("schema version")
+}
+
+/// Every gate failure names its fix and leaves the decision to run it to the
+/// user.
+fn assert_gate_failure(
+    error: &serde_json::Value,
+    code: &str,
+    exit_code: i64,
+    update_command: Option<&str>,
+) {
+    assert_eq!(error["code"], code, "{error}");
+    assert_eq!(error["exit_code"], exit_code, "{error}");
+    assert_eq!(error["retryable"], false, "{error}");
+    let details = &error["details"];
+    assert_eq!(details["requires_approval"], true, "{error}");
+    assert_eq!(details["update_command"], json!(update_command), "{error}");
+    assert!(
+        details["recommended_action"]
+            .as_str()
+            .is_some_and(|action| !action.is_empty()),
+        "{error}"
+    );
+}
+
+#[test]
+fn prime_gate_primes_a_ready_store_for_an_accepted_skill() {
+    let store = TestRuntimeStore::new("prime-gate-ready");
+    store.run(&["init"]);
+    store.run(&[
+        "save",
+        "--type",
+        "feedback",
+        "--name",
+        "gate_probe",
+        "--content",
+        "Trigger: a gated session starts. Action: read this entry. Why: test.",
+    ]);
+
+    for version in accepted_skill_versions() {
+        let (code, stdout, error) = prime_gate(&store, &version);
+        assert_eq!(code, Some(0), "{version}: {error}");
+        assert!(error.is_null(), "{version}: {error}");
+        assert!(
+            stdout.contains("=== mnemark context"),
+            "{version}: {stdout}"
+        );
+        assert!(stdout.contains("gate_probe"), "{version}: {stdout}");
+    }
+}
+
+#[test]
+fn prime_gate_judges_the_skill_before_reading_configuration() {
+    let store = TestRuntimeStore::new("prime-gate-skill");
+    let config_root = store.run_dir().join("xdg");
+    fs::create_dir_all(config_root.join("mnemark")).expect("config dir");
+    fs::write(config_root.join("mnemark/config.toml"), "not valid = [toml")
+        .expect("malformed config");
+    let gate = |skill_version: &str| {
+        let mut command = store.command(&[
+            "--json-errors",
+            "--read-only",
+            "prime",
+            "--skill-version",
+            skill_version,
+        ]);
+        command.env("XDG_CONFIG_HOME", &config_root);
+        gate_output(command)
+    };
+
+    // An accepted skill gets as far as the configuration, which fails.
+    let [release, _] = accepted_skill_versions();
+    let (code, _, error) = gate(&release);
+    assert_ne!(code, Some(0));
+    assert!(
+        error["message"]
+            .as_str()
+            .expect("message")
+            .contains("parse config"),
+        "{error}"
+    );
+
+    // A skill of an older release fails first, and setup is the fix.
+    let (code, stdout, error) = gate("0.0.1");
+    assert_eq!(code, Some(2));
+    assert!(stdout.is_empty(), "{stdout}");
+    assert_gate_failure(&error, "version_mismatch", 2, Some("mem setup <platform>"));
+    assert!(
+        error["message"]
+            .as_str()
+            .expect("message")
+            .starts_with("mnemark skill 0.0.1 is older than mem"),
+        "{error}"
+    );
+
+    // A skill newer than mem needs a newer mem, never an older skill.
+    let (code, _, error) = gate("999.0.0");
+    assert_eq!(code, Some(2));
+    assert_gate_failure(&error, "version_mismatch", 2, None);
+    assert!(!store.home().join("memory.db").exists());
+}
+
+#[test]
+fn prime_gate_reports_a_missing_store_without_creating_it() {
+    let store = TestRuntimeStore::new("prime-gate-no-store");
+    let [release, _] = accepted_skill_versions();
+
+    let (code, stdout, error) = prime_gate(&store, &release);
+    assert_eq!(code, Some(4));
+    assert!(stdout.is_empty(), "{stdout}");
+    // The agent may resolve another root than the user's shell, where
+    // `mem init` would start a second store, so the fix checks the root.
+    assert_gate_failure(&error, "not_found", 4, None);
+    let action = error["details"]["recommended_action"]
+        .as_str()
+        .expect("recommended action");
+    assert!(action.starts_with("run `mem config show`"), "{action}");
+    let message = error["message"].as_str().expect("message");
+    assert!(
+        message.contains(&store.home().display().to_string()),
+        "{message}"
+    );
+    assert!(message.contains("mem config show"), "{message}");
+
+    // As text, the error names the same fix.
+    let output = store
+        .command(&["--read-only", "prime", "--skill-version", &release])
+        .output()
+        .expect("run the prime gate");
+    assert_eq!(output.status.code(), Some(4));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.starts_with("Error: no memory store at "), "{stderr}");
+    assert!(stderr.contains("mem config show"), "{stderr}");
+    assert!(!store.home().join("memory.db").exists());
+}
+
+#[test]
+fn prime_gate_sends_an_older_schema_to_a_migration_preview() {
+    let store = TestRuntimeStore::new("prime-gate-schema");
+    store.run(&["init"]);
+    set_schema_version(&store, 5);
+    let [release, _] = accepted_skill_versions();
+
+    let (code, stdout, error) = prime_gate(&store, &release);
+    assert_eq!(code, Some(2));
+    assert!(stdout.is_empty(), "{stdout}");
+    assert_gate_failure(&error, "compatibility", 2, Some("mem migrate --dry-run"));
+    let message = error["message"].as_str().expect("message");
+    assert!(
+        message.starts_with("store schema v5 is older than"),
+        "{message}"
+    );
+    // Every machine that syncs the store has to read the migrated schema.
+    assert!(message.contains("syncs through Git"), "{message}");
+    assert_eq!(schema_version(&store), 5);
+    assert!(!store.home().join("memory.db.backup").exists());
+
+    // Nothing migrates a store back, so a newer schema needs a newer mem.
+    set_schema_version(&store, 999);
+    let (code, _, error) = prime_gate(&store, &release);
+    assert_eq!(code, Some(2));
+    assert_gate_failure(&error, "compatibility", 2, None);
+    assert!(
+        error["message"]
+            .as_str()
+            .expect("message")
+            .starts_with("store schema v999 is newer than"),
+        "{error}"
+    );
 }
 
 #[test]
