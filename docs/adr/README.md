@@ -13,3 +13,4 @@ load-bearing boundary exists.
 | [0005](0005-effect-and-domain-boundaries.md) | Accepted | One effect policy and versioned core write boundary prevent CLI safety drift |
 | [0006](0006-read-only-stores-and-proposal-hint.md) | Accepted | Read-only stores read without side files; only the operator's environment marks a store as managed |
 | [0007](0007-prime-session-gate.md) | Accepted | Prime with `--skill-version` becomes the one session-start command and gate; the policy, not the hook, is the contract |
+| [0008](0008-graph-reads-derive-in-memory.md) | Accepted | Focused priming and graph reads build a stale projection in memory, so they run under `--read-only` without writing the store |
