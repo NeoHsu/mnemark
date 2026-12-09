@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "fixture_sha256": "0d043a7a6fdf77a12b42cee59b8359b064d3649880c97b0742a5825ef00479fc",
+  "fixture_sha256": "66ea2cac6b588cc6c9afd792885fa19a3be2608c702f6a8ff987faa0df55632b",
   "subject": {
     "kind": "synthetic",
     "platform": "reference",

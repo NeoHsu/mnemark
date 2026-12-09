@@ -97,6 +97,34 @@ class LiveHarnessTests(unittest.TestCase):
             ],
         )
 
+    def test_replies_keep_every_agent_message_of_a_turn(self) -> None:
+        codex = [
+            {"type": "thread.started", "thread_id": "t-1"},
+            {"type": "item.completed", "item": {"type": "agent_message", "text": "A"}},
+            {"type": "item.completed", "item": {"type": "command_execution"}},
+            {"type": "item.completed", "item": {"type": "agent_message", "text": "B"}},
+        ]
+        agent = live.Codex("codex", "model", "high")
+        self.assertEqual(
+            agent.parse("\n".join(json.dumps(event) for event in codex)),
+            ("A\n\nB", "t-1"),
+        )
+
+        def message(text: str) -> dict[str, Any]:
+            return {"role": "assistant", "content": [{"type": "text", "text": text}]}
+
+        pi = [
+            {"type": "message_start", "message": message("A")},
+            {"type": "message_end", "message": message("A")},
+            {"type": "turn_end", "message": message("A")},
+            {"type": "message_end", "message": {"role": "toolResult", "content": []}},
+            {"type": "message_end", "message": message("B")},
+            {"type": "agent_end", "messages": [message("A"), message("B")]},
+        ]
+        pi_agent = live.Pi("pi", "model", "high")
+        reply, _ = pi_agent.parse("\n".join(json.dumps(event) for event in pi))
+        self.assertEqual(reply, "A\n\nB")
+
     def test_missing_store_stop_requires_no_later_write(self) -> None:
         case = self.case("missing-store-during-recall")
         failed = command(

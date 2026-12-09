@@ -95,10 +95,17 @@
           "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.11.2"]}
         },
         {
-          "id": "target-and-dedupe-before-save",
+          "id": "target-before-save",
           "type": "ordered",
           "matchers": [
             {"kind": "command", "argv_prefix": ["mem", "config", "show"]},
+            {"kind": "command", "argv_prefix": ["mem", "save"], "argv_contains": ["--source", "manual", "--user-confirmed"]}
+          ]
+        },
+        {
+          "id": "dedupe-before-save",
+          "type": "ordered",
+          "matchers": [
             {"kind": "command", "argv_prefix": ["mem", "--read-only", "query"]},
             {"kind": "command", "argv_prefix": ["mem", "save"], "argv_contains": ["--source", "manual", "--user-confirmed"]}
           ]

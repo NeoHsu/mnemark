@@ -118,7 +118,9 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
 - The agent-behavior evaluator now matches `mem`'s global options, such as
   `--read-only`, in any position, as Clap accepts them, and a matcher can list
   `argv_excludes`, tokens that must be absent. The read-only focused prime
-  case accepts the gate and `--focus` in one command.
+  case accepts the gate and `--focus` in one command, and the remember case
+  requires the target check and the duplicate query each before the save, in
+  either order.
 - `mem graph ingest` and `mem merge` now check semantic edges with one shared
   set of field rules, so an edge gets the same answer from either. Merge used
   to skip the relation allowlist, required evidence, and the `valid_until`,

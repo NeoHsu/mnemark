@@ -125,7 +125,8 @@ skill, extension, or MCP server from it: only the policy block and the skill
 under test. When a case approves a step that the agent stopped before, the
 harness grants it, as the user, in a second turn. Decisions such as
 `stop_missing_store` come from fixed rules over the recorded commands, their
-outcomes, the files that the agent wrote, and its final replies. Because a
+outcomes, the files that the agent wrote, and every message that the agent
+showed the user, not only the last one of a turn. Because a
 trace holds only `mem` invocations, pushes, approvals, and decisions,
 `first_command` means the first `mem` invocation or push. Raw transcripts stay
 next to each trace.

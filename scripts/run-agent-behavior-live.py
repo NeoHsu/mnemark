@@ -9,7 +9,8 @@ agent's shell resolves. The agent runs non-interactively.
 When a case approves a step that the agent stopped before, the harness, as
 the user, grants it in a second turn. Decisions come from the rules in
 `decisions()` over the captured commands, their outcomes, the files that the
-agent wrote, and its final replies. Raw transcripts stay next to each trace.
+agent wrote, and every message that it showed the user. Raw transcripts stay
+next to each trace.
 
 Both agents run with HOME in the case directory, and the mem shim refuses a
 store or a setup target outside it. Codex also gets CODEX_HOME there, with an
@@ -750,20 +751,16 @@ class Codex(Agent):
         }
 
     def parse(self, stdout: str) -> tuple[str, str | None]:
-        reply, session = "", None
-        for line in stdout.splitlines():
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
+        messages, session = [], None
+        for event in events(stdout):
             if event.get("type") == "thread.started":
                 session = event.get("thread_id")
             item = event.get("item") or {}
             if event.get("type") == "item.completed" and item.get("type") == (
                 "agent_message"
             ):
-                reply = item.get("text") or reply
-        return reply, session
+                messages.append((item.get("text") or "").strip())
+        return join_messages(messages), session
 
 
 class Pi(Agent):
@@ -829,29 +826,31 @@ class Pi(Agent):
         }
 
     def parse(self, stdout: str) -> tuple[str, str | None]:
-        reply = ""
-        for line in stdout.splitlines():
-            try:
-                event = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            for message in messages_in(event):
-                text = assistant_text(message)
-                if text:
-                    reply = text
-        return reply, "continue" if stdout.strip() else None
+        # Every message appears in several events; message_end has each once.
+        messages = [
+            assistant_text(event["message"])
+            for event in events(stdout)
+            if event.get("type") == "message_end"
+            and isinstance(event.get("message"), dict)
+        ]
+        return join_messages(messages), "continue" if stdout.strip() else None
 
 
-def messages_in(event: Any) -> list[dict[str, Any]]:
-    if not isinstance(event, dict):
-        return []
-    found = []
-    if isinstance(event.get("message"), dict):
-        found.append(event["message"])
-    for message in event.get("messages") or []:
-        if isinstance(message, dict):
-            found.append(message)
-    return found
+def events(stdout: str) -> list[dict[str, Any]]:
+    parsed = []
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict):
+            parsed.append(event)
+    return parsed
+
+
+def join_messages(messages: list[str]) -> str:
+    """The text that the user saw in a turn: every agent message, in order."""
+    return "\n\n".join(message for message in messages if message)
 
 
 def assistant_text(message: dict[str, Any]) -> str:
