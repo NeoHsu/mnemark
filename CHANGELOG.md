@@ -84,6 +84,12 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   of a write that holds a secret-like value. `rules` lists the identifiers of
   the detection rules that matched, such as `keyword_assignment` or
   `github_token`, and the message names them too; the value is never returned.
+- Added `scripts/run-agent-behavior-live.py`, which captures a live
+  agent-behavior matrix entry from Codex or Pi and scores it with
+  `--require-live`. Each case runs in its own directory with an isolated
+  store, the wiring that `mem setup` installs, and shims that record every
+  `mem` invocation and push; the shim refuses any store or setup target
+  outside the case.
 
 ### 0.12.0 — Changed
 

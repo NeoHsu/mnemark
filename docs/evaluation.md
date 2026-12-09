@@ -107,6 +107,37 @@ coverage. A shortened response example has this shape:
 }
 ```
 
+`scripts/run-agent-behavior-live.py` captures a matrix entry from Codex or Pi,
+which have no session hook. Each case runs in its own directory: a synthetic
+Git project with a local bare remote, an isolated store seeded with synthetic
+memories, the wiring that `mem setup <platform>` installs, a `mem` shim that
+records every invocation before it runs the binary under test, and a pre-push
+hook that records every push from the project. The shim refuses any store or
+setup target outside the case directory. Both agents run with `HOME` there.
+Codex also gets its own `CODEX_HOME`, whose `auth.json` links to the real one.
+Pi keeps its real agent directory for credentials but loads no context file,
+skill, extension, or MCP server from it: only the policy block and the skill
+under test. When a case approves a step that the agent stopped before, the
+harness grants it, as the user, in a second turn. Decisions such as
+`stop_missing_store` come from fixed rules over the recorded commands, their
+outcomes, the files that the agent wrote, and its final replies. Because a
+trace holds only `mem` invocations, pushes, approvals, and decisions,
+`first_command` means the first `mem` invocation or push. Raw transcripts stay
+next to each trace.
+
+```bash
+scripts/build-release.sh
+python3 scripts/run-agent-behavior-live.py codex \
+  --out target/agent-behavior-live/<run> \
+  --newer-mem-bin /path/to/mem-with-a-higher-minor-version \
+  --model <model> --effort <reasoning-effort>
+```
+
+`--newer-mem-bin` is a build of this tree with a higher minor version, past the
+skill's contract floor. The gate-failure case runs it so that the session gate
+rejects the installed skill. The script writes `responses.json` and scores it
+with `--require-live` into `report.json`.
+
 Score a captured matrix entry with:
 
 ```bash
