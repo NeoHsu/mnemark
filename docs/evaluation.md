@@ -28,6 +28,8 @@ It covers:
 - Chinese and English mixed-language retrieval;
 - Chinese written without spaces, matched word by word in any order, with
   adjacent words ranked first;
+- traditional and simplified Chinese finding each other, and a Chinese word
+  found verbatim in text that the segmenter split differently;
 - fuzzy typo recovery;
 - project-scope and source-trust ranking;
 - plain priming;

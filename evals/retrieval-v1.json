@@ -52,6 +52,22 @@
       "content": "Trigger: 規劃資料遷移。Action: 先在測試環境演練，降低風險。Why: 遷移失敗會影響使用者。"
     },
     {
+      "name": "latency_tail_first",
+      "type": "reference",
+      "scope": "project:example/eval",
+      "source": "agent",
+      "tags": ["project:example/eval", "domain:performance"],
+      "content": "Trigger: 調整 API 快取策略。Action: 先量測尾端延遲，再以降低延遲為優先。Why: 使用者感受取決於最慢的請求。"
+    },
+    {
+      "name": "simplified_upgrade_notes",
+      "type": "project",
+      "scope": "project:example/eval",
+      "source": "manual",
+      "tags": ["project:example/eval", "domain:release"],
+      "content": "Trigger: 编写升级说明。Action: 先列出破坏性变更与迁移步骤。Why: 读者需要先知道必须做什么。"
+    },
+    {
       "name": "dependency_upgrade_runbook",
       "type": "reference",
       "scope": "project:example/eval",
@@ -167,6 +183,34 @@
       "limit": 3,
       "relevant": ["migration_risk_drill", "cjk_deployment_gate"],
       "expected_top": "migration_risk_drill",
+      "recall_at_k_min": 1.0
+    },
+    {
+      "id": "simplified-query-finds-traditional-memory",
+      "query": "选择资料库",
+      "scope": "project:example/eval",
+      "limit": 3,
+      "relevant": ["sqlite_source_of_truth"],
+      "expected_top": "sqlite_source_of_truth",
+      "recall_at_k_min": 1.0
+    },
+    {
+      "id": "traditional-query-finds-simplified-memory",
+      "query": "破壞性變更",
+      "scope": "project:example/eval",
+      "limit": 3,
+      "relevant": ["simplified_upgrade_notes"],
+      "expected_top": "simplified_upgrade_notes",
+      "recall_at_k_min": 1.0
+    },
+    {
+      "id": "chinese-word-found-verbatim-across-segmentation",
+      "query": "降低延遲",
+      "scope": "project:example/eval",
+      "limit": 3,
+      "relevant": ["latency_tail_first"],
+      "expected_top": "latency_tail_first",
+      "forbidden": ["migration_risk_drill"],
       "recall_at_k_min": 1.0
     },
     {
