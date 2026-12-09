@@ -223,6 +223,12 @@ All notable changes to mnemark are documented here.
   `mem graph rebuild` and checklist. Workflow YAML or JSON that holds more
   than 1,024 `[` or `{` characters is now refused with a `usage` error before
   it is parsed.
+- Fixed `mem doctor` advising `mem reindex` for a store that needs
+  `mem migrate`, where `mem reindex` fails too: on a schema v5 store its
+  `index` check reported an `error`, because such a store keeps no revision
+  yet. The check now reports the index as not checked and points to the
+  migration, which rebuilds the index; on a schema newer than the binary, it
+  points to a newer binary.
 
 ## [0.11.2] - 2026-12-08
 

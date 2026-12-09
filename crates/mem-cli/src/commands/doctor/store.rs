@@ -1,11 +1,24 @@
 use super::super::*;
 use super::report::check;
 
+/// Detail and fix of an `index` check that a schema problem stops. The index
+/// records a revision that only a current schema keeps, and `mem reindex`
+/// refuses such a store, so its advice would fail.
+const INDEX_AFTER_MIGRATION: (&str, &str) = (
+    "search index not checked: the store needs `mem migrate`, which rebuilds the index",
+    "run `mem migrate --dry-run`, then `mem migrate`",
+);
+const INDEX_NEEDS_NEWER_BINARY: (&str, &str) = (
+    "search index not checked: this binary does not support the database schema",
+    "install a mem binary that supports this database schema",
+);
+
 pub(super) fn check_store(checks: &mut Vec<Value>, app: &App) -> Result<()> {
     if app.db_path.exists() {
         let conn = app.read_conn()?;
         let actual_schema: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         let supported_schema = supported_schema_version();
+        let mut index_blocked_by = None;
         let quick_check: String = conn
             .query_row("PRAGMA quick_check", [], |row| row.get(0))
             .unwrap_or_else(|error| format!("error: {error}"));
@@ -57,12 +70,16 @@ pub(super) fn check_store(checks: &mut Vec<Value>, app: &App) -> Result<()> {
                         Some("restore a trusted backup; do not use or sync this store"),
                     )),
                 },
-                Ok(true) => checks.push(check(
-                    "store_compatibility",
-                    "error",
-                    "schema version matches, but compatibility repairs are required".to_string(),
-                    Some("run `mem migrate --dry-run`, then `mem migrate` explicitly"),
-                )),
+                Ok(true) => {
+                    index_blocked_by = Some(INDEX_AFTER_MIGRATION);
+                    checks.push(check(
+                        "store_compatibility",
+                        "error",
+                        "schema version matches, but compatibility repairs are required"
+                            .to_string(),
+                        Some("run `mem migrate --dry-run`, then `mem migrate` explicitly"),
+                    ));
+                }
                 Err(error) => checks.push(check(
                     "store_compatibility",
                     "error",
@@ -93,6 +110,7 @@ pub(super) fn check_store(checks: &mut Vec<Value>, app: &App) -> Result<()> {
                 )),
             }
         } else if actual_schema > supported_schema {
+            index_blocked_by = Some(INDEX_NEEDS_NEWER_BINARY);
             checks.push(check(
                 "store_schema",
                 "error",
@@ -102,6 +120,7 @@ pub(super) fn check_store(checks: &mut Vec<Value>, app: &App) -> Result<()> {
                 Some("install a mem binary that supports this database schema"),
             ));
         } else {
+            index_blocked_by = Some(INDEX_AFTER_MIGRATION);
             checks.push(check(
                 "store_schema",
                 "warn",
@@ -146,35 +165,39 @@ pub(super) fn check_store(checks: &mut Vec<Value>, app: &App) -> Result<()> {
                 )),
             }
         }
-        let index_state = app
-            .read_conn()
-            .and_then(|conn| memory_index::state(&conn, &app.index_path));
-        match index_state {
-            Ok(memory_index::IndexState::Current) => checks.push(check(
-                "index",
-                "ok",
-                "search index present and current".to_string(),
-                None,
-            )),
-            Ok(memory_index::IndexState::Stale) => checks.push(check(
-                "index",
-                "warn",
-                "search index is stale: it reflects an earlier revision of the memories"
-                    .to_string(),
-                Some("run `mem reindex`"),
-            )),
-            Ok(memory_index::IndexState::Unusable(reason)) => checks.push(check(
-                "index",
-                "warn",
-                format!("search index is unavailable: {reason}"),
-                Some("inspect the index path, then run `mem reindex`"),
-            )),
-            Err(error) => checks.push(check(
-                "index",
-                "error",
-                format!("search index is unavailable: {error:#}"),
-                Some("inspect the index path, then run `mem reindex`"),
-            )),
+        if let Some((detail, fix)) = index_blocked_by {
+            checks.push(check("index", "warn", detail.to_string(), Some(fix)));
+        } else {
+            let index_state = app
+                .read_conn()
+                .and_then(|conn| memory_index::state(&conn, &app.index_path));
+            match index_state {
+                Ok(memory_index::IndexState::Current) => checks.push(check(
+                    "index",
+                    "ok",
+                    "search index present and current".to_string(),
+                    None,
+                )),
+                Ok(memory_index::IndexState::Stale) => checks.push(check(
+                    "index",
+                    "warn",
+                    "search index is stale: it reflects an earlier revision of the memories"
+                        .to_string(),
+                    Some("run `mem reindex`"),
+                )),
+                Ok(memory_index::IndexState::Unusable(reason)) => checks.push(check(
+                    "index",
+                    "warn",
+                    format!("search index is unavailable: {reason}"),
+                    Some("inspect the index path, then run `mem reindex`"),
+                )),
+                Err(error) => checks.push(check(
+                    "index",
+                    "error",
+                    format!("search index is unavailable: {error:#}"),
+                    Some("inspect the index path, then run `mem reindex`"),
+                )),
+            }
         }
         check_store_permissions(checks, app);
         let git_dir = app.root.join(".git");

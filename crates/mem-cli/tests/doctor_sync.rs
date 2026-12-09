@@ -365,6 +365,45 @@ fn doctor_errors_when_store_schema_is_newer_than_the_binary() {
     );
 
     assert_eq!(find_check(&report["checks"], "store")["status"], "warn");
+    let index = find_check(&report["checks"], "index");
+    assert_eq!(index["status"], "warn", "{index}");
+    assert!(
+        index["fix"]
+            .as_str()
+            .expect("fix")
+            .contains("install a mem binary"),
+        "{index}"
+    );
+}
+
+#[test]
+fn doctor_sends_an_unmigrated_store_to_migrate_instead_of_reindex() {
+    let store = TestRuntimeStore::new("doctor-older-schema");
+    store.run(&["init"]);
+    // A schema v5 store, which predates the revision the search index records.
+    let conn = Connection::open(store.home().join("memory.db")).expect("open store");
+    conn.execute_batch(
+        "DELETE FROM metadata WHERE key IN ('memories_revision', 'graph_revision');
+         PRAGMA user_version = 5;",
+    )
+    .expect("simulate schema v5");
+    drop(conn);
+
+    let report: serde_json::Value =
+        serde_json::from_str(&store.run(&["doctor"])).expect("doctor json");
+    assert_eq!(
+        find_check(&report["checks"], "store_schema")["status"],
+        "warn"
+    );
+    let index = find_check(&report["checks"], "index");
+    assert_eq!(index["status"], "warn", "{index}");
+    let fix = index["fix"].as_str().expect("fix");
+    assert!(fix.contains("mem migrate"), "{index}");
+    assert!(!fix.contains("reindex"), "{index}");
+
+    // `mem reindex` refuses this store, so it was the wrong advice.
+    let error = store.run_fail(&["reindex"]);
+    assert!(error.contains("requires explicit migration"), "{error}");
 }
 
 #[test]
