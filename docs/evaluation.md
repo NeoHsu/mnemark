@@ -26,6 +26,8 @@ It covers:
 
 - exact lexical retrieval;
 - Chinese and English mixed-language retrieval;
+- Chinese written without spaces, matched word by word in any order, with
+  adjacent words ranked first;
 - fuzzy typo recovery;
 - project-scope and source-trust ranking;
 - plain priming;

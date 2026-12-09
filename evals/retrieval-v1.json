@@ -36,6 +36,22 @@
       "content": "Trigger: 執行正式部署前。Action: 驗證備份、checksum 與回滾流程。Why: 部署前檢查可降低中斷風險。"
     },
     {
+      "name": "sqlite_source_of_truth",
+      "type": "project",
+      "scope": "project:example/eval",
+      "source": "manual",
+      "tags": ["project:example/eval", "domain:storage"],
+      "content": "Trigger: 選擇資料庫。Action: 使用 SQLite 作為唯一真實來源，索引可重建。Why: 單機部署。"
+    },
+    {
+      "name": "migration_risk_drill",
+      "type": "reference",
+      "scope": "project:example/eval",
+      "source": "agent",
+      "tags": ["project:example/eval", "domain:migration"],
+      "content": "Trigger: 規劃資料遷移。Action: 先在測試環境演練，降低風險。Why: 遷移失敗會影響使用者。"
+    },
+    {
       "name": "dependency_upgrade_runbook",
       "type": "reference",
       "scope": "project:example/eval",
@@ -103,6 +119,54 @@
       "limit": 3,
       "relevant": ["cjk_deployment_gate", "release_checksum_procedure"],
       "forbidden": ["release_notes_style"],
+      "recall_at_k_min": 1.0
+    },
+    {
+      "id": "unspaced-chinese-words-apart",
+      "query": "資料庫部署",
+      "scope": "project:example/eval",
+      "limit": 3,
+      "relevant": ["sqlite_source_of_truth"],
+      "expected_top": "sqlite_source_of_truth",
+      "forbidden": ["cjk_deployment_gate"],
+      "recall_at_k_min": 1.0
+    },
+    {
+      "id": "unspaced-chinese-words-reordered",
+      "query": "重建索引",
+      "scope": "project:example/eval",
+      "limit": 3,
+      "relevant": ["sqlite_source_of_truth"],
+      "expected_top": "sqlite_source_of_truth",
+      "recall_at_k_min": 1.0
+    },
+    {
+      "id": "unspaced-latin-and-chinese",
+      "query": "SQLite部署",
+      "scope": "project:example/eval",
+      "limit": 3,
+      "relevant": ["sqlite_source_of_truth"],
+      "expected_top": "sqlite_source_of_truth",
+      "forbidden": ["cjk_deployment_gate"],
+      "recall_at_k_min": 1.0
+    },
+    {
+      "id": "unspaced-chinese-sentence",
+      "query": "之前決定的部署前檢查方式",
+      "scope": "project:example/eval",
+      "limit": 3,
+      "relevant": ["cjk_deployment_gate"],
+      "expected_top": "cjk_deployment_gate",
+      "forbidden": ["sqlite_source_of_truth"],
+      "recall_at_k_min": 1.0
+    },
+    {
+      "id": "unspaced-chinese-adjacent-words-rank-first",
+      "query": "降低風險",
+      "scope": "project:example/eval",
+      "limit": 3,
+      "relevant": ["migration_risk_drill", "cjk_deployment_gate"],
+      "expected_top": "migration_risk_drill",
       "recall_at_k_min": 1.0
     },
     {
