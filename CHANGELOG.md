@@ -97,6 +97,13 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   any release with v7, and `mem doctor` reports a v6 block as due for that
   upgrade. `mem contract --skill-version` keeps working, so v6 blocks and the
   hooks of earlier releases still report that setup is due.
+- The mnemark skill opens a session with the same command as the policy, in
+  one Session Gate that replaces its Execution Gate and Session Context Gate,
+  and names the fix for each gate failure, which the agent runs only once the
+  user approves it. The agent-behavior evals expect that command first, from
+  first prompts that do not mention memory, and add a session that continues
+  from a summary and one whose gate fails. `scripts/check-skill-version.py`
+  now looks for that gate in the skill.
 - `mem graph ingest` and `mem merge` now check semantic edges with one shared
   set of field rules, so an edge gets the same answer from either. Merge used
   to skip the relation allowlist, required evidence, and the `valid_until`,

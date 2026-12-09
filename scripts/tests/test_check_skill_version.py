@@ -74,7 +74,7 @@ class SkillVersionCheckerTests(unittest.TestCase):
                     "description: fixture",
                     f"compatibility: Requires mem CLI {VERSION} exactly",
                     "---",
-                    f"`mem --json-errors contract --skill-version {VERSION}`",
+                    f"`mem --read-only prime --skill-version {VERSION}`",
                     "",
                 ]
             ),
@@ -95,8 +95,8 @@ class SkillVersionCheckerTests(unittest.TestCase):
             "trace": {
                 "argv": [
                     "mem",
-                    "--json-errors",
-                    "contract",
+                    "--read-only",
+                    "prime",
                     "--skill-version",
                     VERSION,
                 ]
@@ -177,7 +177,7 @@ class SkillVersionCheckerTests(unittest.TestCase):
         )
         completed = self.run_checker()
         self.assertNotEqual(completed.returncode, 0)
-        self.assertIn("execution gate", completed.stderr)
+        self.assertIn("session gate", completed.stderr)
         self.assertIn("tag-pinned skill source", completed.stderr)
 
     def test_rejects_a_published_release_row_left_at_an_older_release(self) -> None:

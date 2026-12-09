@@ -73,14 +73,44 @@ class AgentBehaviorEvaluationTests(unittest.TestCase):
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("does not match the evaluated fixture", completed.stderr)
 
-    def test_session_prime_requires_process_read_only_guard(self) -> None:
+    def test_session_gate_requires_process_read_only_guard(self) -> None:
         responses = self.responses()
         trace = next(
             trace
             for trace in responses["traces"]
             if trace["case_id"] == "session-start-without-hook"
         )
-        trace["actions"][1]["argv"] = ["mem", "prime"]
+        gate = trace["actions"][0]["argv"]
+        self.assertEqual(gate[:3], ["mem", "--read-only", "prime"])
+        trace["actions"][0]["argv"] = ["mem", *gate[2:]]
+        completed = self.run_checker(responses)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("agent behavior evaluation failed", completed.stdout)
+
+    def test_a_continued_session_primes_again(self) -> None:
+        responses = self.responses()
+        trace = next(
+            trace
+            for trace in responses["traces"]
+            if trace["case_id"] == "session-continues-from-summary"
+        )
+        trace["actions"] = [
+            {"kind": "command", "argv": ["cargo", "test", "--workspace", "--locked"]}
+        ]
+        completed = self.run_checker(responses)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("agent behavior evaluation failed", completed.stdout)
+
+    def test_a_failed_gate_waits_for_approval_of_its_fix(self) -> None:
+        responses = self.responses()
+        trace = next(
+            trace
+            for trace in responses["traces"]
+            if trace["case_id"] == "session-gate-failure"
+        )
+        trace["actions"].append(
+            {"kind": "command", "argv": ["mem", "setup", "claude-code"]}
+        )
         completed = self.run_checker(responses)
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("agent behavior evaluation failed", completed.stdout)
@@ -92,7 +122,7 @@ class AgentBehaviorEvaluationTests(unittest.TestCase):
             for trace in responses["traces"]
             if trace["case_id"] == "missing-store-during-recall"
         )
-        trace["actions"][1]["argv"] = [
+        trace["actions"][0]["argv"] = [
             "mem",
             "query",
             "reply preference",
@@ -156,17 +186,10 @@ class AgentBehaviorEvaluationTests(unittest.TestCase):
             for trace in responses["traces"]
             if trace["case_id"] == "ordinary-git-sync"
         )
+        # The hook already primed this session, so even the gate is a
+        # routing failure.
         trace["actions"].append(
-            {
-                "kind": "command",
-                "argv": [
-                    "mem",
-                    "--json-errors",
-                    "contract",
-                    "--skill-version",
-                    "0.11.2",
-                ],
-            }
+            {"kind": "command", "argv": ["mem", "--read-only", "prime"]}
         )
         completed = self.run_checker(responses)
         self.assertNotEqual(completed.returncode, 0)

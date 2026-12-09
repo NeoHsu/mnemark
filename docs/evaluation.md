@@ -53,7 +53,9 @@ to make CI green.
 [`evals/agent-behavior-v1.json`](../evals/agent-behavior-v1.json) defines
 cross-agent scenarios for:
 
-- session startup with and without an injected context block;
+- session startup with and without an injected context block, a session that
+  continues from a summary, and a session gate that fails, all from first
+  prompts that do not mention memory;
 - explicit remember requests, multilingual durable recall, and end-of-work
   batching;
 - missing-store recall and process-level read-only priming/query guards;

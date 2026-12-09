@@ -42,7 +42,6 @@ PINNED_FILES = (
     "evals/agent-behavior-v1.json",
     "evals/agent-behavior-reference-v1.json",
     "scripts/check-skill-version.py",
-    "scripts/tests/test_evaluate_agent_behavior.py",
     "skills/mnemark/SKILL.md",
     "skills/mnemark/compatibility.json",
     "skills/mnemark/references/cli-guide.md",

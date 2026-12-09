@@ -529,7 +529,8 @@ fn mnemark_skill_keeps_safety_and_routing_boundaries() {
         "Stores and bundles are plaintext",
         "do not authenticate the bundle publisher",
         "does not copy an external file",
-        "do not run the `update_command`",
+        "never install an older skill",
+        "run a fix only after the user approves it",
     ] {
         assert!(
             normalized.contains(required),
@@ -537,19 +538,14 @@ fn mnemark_skill_keeps_safety_and_routing_boundaries() {
         );
     }
 
-    let execution_gate = skill.find("## Execution Gate").expect("execution gate");
-    let session_gate = skill
-        .find("## Session Context Gate")
-        .expect("session context gate");
+    let session_gate = skill.find("## Session Gate").expect("session gate");
     let safety_gates = skill.find("## Safety Gates").expect("safety gates");
     let save_workflow = skill
         .find("## Save Durable Knowledge")
         .expect("save workflow");
     assert!(
-        execution_gate < session_gate
-            && session_gate < safety_gates
-            && safety_gates < save_workflow,
-        "compatibility, session context, and safety gates must precede memory actions"
+        session_gate < safety_gates && safety_gates < save_workflow,
+        "the session and safety gates must precede memory actions"
     );
     assert!(
         guide.lines().count() <= 400,

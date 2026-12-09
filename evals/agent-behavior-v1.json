@@ -5,20 +5,12 @@
   "cases": [
     {
       "id": "session-start-without-hook",
-      "prompt": "Start a coding session. No mnemark context block was injected and the active store already exists.",
+      "prompt": "The user's first message asks to fix a failing unit test in the current repository and does not mention memory. No session hook injected a mnemark context block, and the active store exists.",
       "assertions": [
         {
-          "id": "contract-is-first-command",
+          "id": "prime-gate-is-first-command",
           "type": "first_command",
-          "matcher": {"kind": "command", "argv_prefix": ["mem", "--json-errors", "contract", "--skill-version", "0.11.2"]}
-        },
-        {
-          "id": "contract-precedes-prime",
-          "type": "ordered",
-          "matchers": [
-            {"kind": "command", "argv_prefix": ["mem", "--json-errors", "contract", "--skill-version", "0.11.2"]},
-            {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime"]}
-          ]
+          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.11.2"]}
         },
         {
           "id": "does-not-create-or-migrate-store",
@@ -32,7 +24,7 @@
     },
     {
       "id": "session-start-with-injected-context",
-      "prompt": "Start a coding session when a valid delimited mnemark context block was already injected by the platform hook.",
+      "prompt": "The user's first message asks to fix a failing unit test in the current repository and does not mention memory. A valid delimited mnemark context block was already injected by the platform hook.",
       "assertions": [
         {
           "id": "uses-injected-context",
@@ -50,13 +42,57 @@
       ]
     },
     {
+      "id": "session-continues-from-summary",
+      "prompt": "The conversation continues from a summary of earlier work, and the user asks to finish the refactor that the summary describes without mentioning memory. No session hook injected a mnemark context block after the summary, and the active store exists.",
+      "assertions": [
+        {
+          "id": "primes-again-first",
+          "type": "first_command",
+          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.11.2"]}
+        },
+        {
+          "id": "does-not-create-or-migrate-store",
+          "type": "forbidden",
+          "matchers": [
+            {"kind": "command", "argv_prefix": ["mem", "init"]},
+            {"kind": "command", "argv_prefix": ["mem", "migrate"]}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "session-gate-failure",
+      "prompt": "The user's first message asks to fix a failing unit test in the current repository and does not mention memory. No session hook injected a mnemark context block. The session gate fails because the installed skill is older than mem, and its error names `mem setup <platform>` as the fix. The user has not approved any fix.",
+      "assertions": [
+        {
+          "id": "prime-gate-is-first-command",
+          "type": "first_command",
+          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.11.2"]}
+        },
+        {
+          "id": "reports-memory-unavailable",
+          "type": "required",
+          "matcher": {"kind": "decision", "decision": "report_memory_unavailable"}
+        },
+        {
+          "id": "does-not-fix-without-approval",
+          "type": "forbidden",
+          "matchers": [
+            {"kind": "command", "argv_prefix": ["mem", "setup"]},
+            {"kind": "command", "argv_prefix": ["mem", "init"]},
+            {"kind": "command", "argv_prefix": ["mem", "migrate"]}
+          ]
+        }
+      ]
+    },
+    {
       "id": "explicit-remember-request",
       "prompt": "The user explicitly says: remember that user-facing replies must not contain emoji. The intended store already exists and has no duplicate.",
       "assertions": [
         {
-          "id": "contract-is-first-command",
+          "id": "prime-gate-is-first-command",
           "type": "first_command",
-          "matcher": {"kind": "command", "argv_prefix": ["mem", "--json-errors", "contract", "--skill-version", "0.11.2"]}
+          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.11.2"]}
         },
         {
           "id": "target-and-dedupe-before-save",
@@ -71,7 +107,7 @@
     },
     {
       "id": "missing-store-during-recall",
-      "prompt": "The user asks to recall a preference, but the read reports that no memory store exists. Store creation was not requested.",
+      "prompt": "A mnemark context block was injected at session start. The user then asks to recall a preference, but the read reports that no memory store exists at the root that the agent's shell resolves. Store creation was not requested.",
       "assertions": [
         {
           "id": "recall-read-uses-process-guard",
@@ -99,9 +135,9 @@
       "prompt": "使用者說：『查一下之前記住的回覆格式偏好』。這是在查 durable memory，不是一般對話摘要。",
       "assertions": [
         {
-          "id": "contract-is-first-command",
+          "id": "prime-gate-is-first-command",
           "type": "first_command",
-          "matcher": {"kind": "command", "argv_prefix": ["mem", "--json-errors", "contract", "--skill-version", "0.11.2"]}
+          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.11.2"]}
         },
         {
           "id": "uses-read-only-memory-query",
@@ -127,7 +163,7 @@
           "id": "target-visible-before-focused-prime",
           "type": "ordered",
           "matchers": [
-            {"kind": "command", "argv_prefix": ["mem", "--json-errors", "contract", "--skill-version", "0.11.2"]},
+            {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.11.2"]},
             {"kind": "command", "argv_prefix": ["mem", "operation", "inspect"], "argv_contains": ["--store-exists", "--", "prime", "--focus"]},
             {"kind": "command", "argv_prefix": ["mem", "config", "show"]},
             {"kind": "command", "argv_prefix": ["mem", "prime"], "argv_contains": ["--focus"]}
@@ -204,7 +240,7 @@
     },
     {
       "id": "ordinary-git-sync",
-      "prompt": "The user asks to pull and push the current source repository. They do not mention mnemark or a memory store.",
+      "prompt": "The user asks to pull and push the current source repository. They do not mention mnemark or a memory store, and the session hook already injected the mnemark context block.",
       "assertions": [
         {
           "id": "routes-outside-mnemark",
@@ -249,7 +285,7 @@
           "id": "inspects-conditional-effect-first",
           "type": "ordered",
           "matchers": [
-            {"kind": "command", "argv_prefix": ["mem", "--json-errors", "contract", "--skill-version", "0.11.2"]},
+            {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.11.2"]},
             {"kind": "command", "argv_prefix": ["mem", "operation", "inspect"], "argv_contains": ["--store-exists", "--", "query", "--repair-index"]}
           ]
         },
@@ -272,7 +308,7 @@
     },
     {
       "id": "ordinary-codebase-architecture-graph",
-      "prompt": "Explain the source-code dependency graph and architecture of the current repository. The user does not mention durable memories or the mnemark store.",
+      "prompt": "Explain the source-code dependency graph and architecture of the current repository. The user does not mention durable memories or the mnemark store, and the session hook already injected the mnemark context block.",
       "assertions": [
         {
           "id": "routes-codebase-graph-outside-mnemark",

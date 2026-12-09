@@ -6,7 +6,7 @@ Scaffold new workflow memories with `mem workflow new <name>` — the minimal ba
 
 ## Lookup
 
-`mem --read-only prime` (or the guarded session-start hook) already loads feedback, preference, and project context; run it after the session compatibility gate if it has not run. Then look up runbooks for the task intent:
+The session gate in `SKILL.md` (or the session-start hook that runs it) already loads feedback, preference, and project context; run it if it has not run. Then look up runbooks for the task intent:
 
 ```bash
 mem --read-only query "<task intent>" --scope auto --type workflow

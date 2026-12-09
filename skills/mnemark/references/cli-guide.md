@@ -2,8 +2,8 @@
 
 This guide documents source version `0.11.2`. `mem setup <platform>` installs the
 skill embedded in that binary, so skill and CLI remain exactly matched. Run the
-compatibility gate in `SKILL.md` before using this guide; the `latest` installer
-may lag behind source `main`.
+session gate in `SKILL.md` before using this guide; the `latest` installer may
+lag behind source `main`.
 
 This reference keeps only dynamic discovery, high-risk state semantics, and
 recovery behavior. Use the exact binary for ordinary syntax instead of relying
@@ -95,7 +95,7 @@ mem graph reject --help
 store. They expose the contract implemented by the exact binary on `PATH`:
 
 ```bash
-mem --json-errors contract --skill-version 0.11.2
+mem contract
 mem schema print error-v1
 mem operation inspect -- query "release safety"
 mem operation inspect --store-exists -- sync --push
@@ -383,11 +383,11 @@ must supply conversation history independently.
 
 Install binaries from the checksummed assets on the matching GitHub release;
 do not pipe unverified network content into a shell. Install the skill from the
-same exact tag and rerun the compatibility gate:
+same exact tag and rerun the session gate:
 
 ```bash
 npx skills add https://github.com/NeoHsu/mnemark/tree/v0.11.2 --skill mnemark
-mem --json-errors contract --skill-version 0.11.2
+mem --read-only prime --skill-version 0.11.2
 mem --version
 ```
 

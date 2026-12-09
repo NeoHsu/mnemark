@@ -180,9 +180,9 @@ def verify(repo: Path, release_tag: str | None) -> tuple[str, list[str]]:
             f"SKILL.md compatibility {compatibility.group(1)!r} does not match {version!r}"
         )
 
-    gate = f"mem --json-errors contract --skill-version {version}"
+    gate = f"mem --read-only prime --skill-version {version}"
     if gate not in skill:
-        errors.append(f"SKILL.md execution gate is missing `{gate}`")
+        errors.append(f"SKILL.md session gate is missing `{gate}`")
 
     source = f"https://github.com/NeoHsu/mnemark/tree/{expected_tag}"
     for relative in VERSIONED_SKILL_DOCS:
