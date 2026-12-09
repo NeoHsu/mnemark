@@ -1130,6 +1130,7 @@ def main() -> int:
     if out.exists():
         print(f"{out} exists; pick a new --out", file=sys.stderr)
         return 2
+    adapter = f"scripts/run-agent-behavior-live.py@{source_commit()}"
     cases = [Case(case_id, out / case_id, SCENARIOS[case_id]) for case_id in selected]
     traces: dict[str, dict[str, Any]] = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
@@ -1147,7 +1148,7 @@ def main() -> int:
     subject = {
         "kind": "live_agent",
         **agent.subject(),
-        "adapter": f"scripts/run-agent-behavior-live.py@{source_commit()}",
+        "adapter": adapter,
         "skill_version": version,
         "cli_version": version,
     }
