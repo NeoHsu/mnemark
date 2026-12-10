@@ -2,6 +2,30 @@
 
 All notable changes to mnemark are documented here.
 
+## [Unreleased — 0.12.1]
+
+### 0.12.1 — Added
+
+- A `reusable_scripts` entry with `owner: repo` can name the repository its
+  script belongs to with `repo:`, written like a project scope without
+  `project:`. `mem workflow validate --check-artifacts` then requires the
+  `origin` remote of the `--repo` checkout to name that repository, and
+  reports a checkout of another repository as such instead of as missing
+  scripts. An entry without `repo:` still validates in a checkout of a
+  different repository from the one the workflow's project scope names, with
+  a `script_repo_outside_scope` warning.
+- `mem workflow record` checks the scripts a runbook references after each
+  run, beneath the new `--repo <DIR>` or else the checkout that contains the
+  current directory, and lists each problem under `script_warnings`. A problem
+  never fails the record, so a script that moved or a checkout of the wrong
+  repository shows up without a separate validation.
+
+### 0.12.1 — Changed
+
+- When a required repository script is missing, `mem workflow validate
+  --check-artifacts` adds that it may live in another repository or on a
+  branch the checkout lacks.
+
 ## [0.12.0] - 2026-12-10
 
 ### 0.12.0 — Upgrade steps

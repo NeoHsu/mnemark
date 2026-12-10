@@ -11,7 +11,14 @@ use crate::artifact::{
     ArtifactManifest, artifact_file_checksum, artifact_file_is_executable, validate_artifact_file,
     validate_artifact_path,
 };
-use crate::error;
+use crate::{error, scope};
+
+/// Added once when a required `owner: repo` script without `repo:` is
+/// missing: a checkout of another repository or branch leaves a script
+/// missing as surely as deleting it does.
+const MISSING_REPO_SCRIPT_HINT: &str = "a missing repository script may live in another \
+     repository (name it with repo: on the entry and check a checkout of it) or on a branch \
+     the checkout lacks";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkflowArtifactReport {
@@ -20,6 +27,10 @@ pub struct WorkflowArtifactReport {
     /// Repository-owned scripts checked beneath the explicit repository root.
     pub repo_checked: usize,
     pub references: Vec<WorkflowArtifactReference>,
+    /// Findings that do not fail validation. Callers report them with their
+    /// own warnings rather than inside the report.
+    #[serde(skip)]
+    pub warnings: Vec<WorkflowArtifactWarning>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -27,22 +38,93 @@ pub struct WorkflowArtifactReference {
     pub path: String,
     pub owner: String,
     pub required: bool,
+    /// The repository an `owner: repo` entry names with `repo:`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
     pub manifest_entry: Option<String>,
     pub checksum: Option<String>,
 }
 
+/// A finding about a workflow's scripts that does not fail validation.
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkflowArtifactWarning {
+    pub code: &'static str,
+    pub hint: String,
+}
+
+/// Where `owner: repo` script paths resolve.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ScriptCheckout<'a> {
+    /// Root of the checkout the paths resolve beneath; `owner: repo` entries
+    /// cannot be checked without one.
+    pub root: Option<&'a Path>,
+    /// The repository the workflow's project scope names, such as
+    /// `owner/repo`; `None` for a global workflow or a workflow file.
+    pub scope_repository: Option<&'a str>,
+}
+
+/// Every problem found in the scripts a workflow references.
+#[derive(Debug, Clone)]
+pub struct WorkflowArtifactCheck {
+    pub report: WorkflowArtifactReport,
+    /// Problems that fail validation.
+    pub errors: Vec<String>,
+}
+
+/// Validates every script a workflow references and fails when any of them
+/// has a problem.
 pub fn validate_artifact_references(
     content: &str,
     store_root: &Path,
-    repo_root: Option<&Path>,
+    checkout: ScriptCheckout<'_>,
 ) -> Result<WorkflowArtifactReport> {
+    let check = check_artifact_references(content, store_root, checkout)?;
+    if !check.errors.is_empty() {
+        return Err(error::safety_violation(format!(
+            "workflow artifact validation failed: {}",
+            check.errors.join("; ")
+        )));
+    }
+    Ok(check.report)
+}
+
+/// Whether a workflow declares reusable scripts or runs a knowledge-store
+/// artifact, that is, whether checking its references can find anything.
+pub fn references_scripts(content: &str) -> bool {
+    let Ok(value) = super::parse_workflow_yaml(content) else {
+        return false;
+    };
+    let Some(mapping) = value.as_mapping() else {
+        return false;
+    };
+    let declares = yaml_get(mapping, "reusable_scripts").is_some_and(|scripts| {
+        scripts
+            .as_sequence()
+            .is_none_or(|scripts| !scripts.is_empty())
+    });
+    declares
+        || match step_artifact_runs(mapping) {
+            Ok(runs) => !runs.is_empty(),
+            Err(_) => true,
+        }
+}
+
+/// Checks every script a workflow references and collects the problems
+/// instead of failing on them, so that `workflow record` can report them
+/// after a run. A workflow that cannot be read at all is still an error.
+pub fn check_artifact_references(
+    content: &str,
+    store_root: &Path,
+    checkout: ScriptCheckout<'_>,
+) -> Result<WorkflowArtifactCheck> {
     let value = super::parse_workflow_yaml(content)?;
     let mapping = value
         .as_mapping()
         .ok_or_else(|| error::usage("workflow content must be a YAML/JSON object"))?;
     let manifest = ArtifactManifest::load(store_root)?;
-    let repo_root = repo_root.map(resolve_repo_root).transpose()?;
+    let repo_root = checkout.root.map(resolve_repo_root).transpose()?;
     let mut errors = Vec::new();
+    let mut warnings = Vec::new();
     let mut references = Vec::new();
     let mut declared_knowledge_store_paths = BTreeSet::new();
     let mut repo_checked = 0;
@@ -51,6 +133,22 @@ pub fn validate_artifact_references(
         let scripts = reusable_scripts
             .as_sequence()
             .ok_or_else(|| error::usage("workflow reusable_scripts must be an array"))?;
+        let repo_checkout = repo_root
+            .as_deref()
+            .filter(|_| scripts.iter().any(is_repo_entry))
+            .map(|root| RepoCheckout {
+                root,
+                repository: checkout_repository(root),
+            });
+        // The checkout's repository when it is not the one the workflow's
+        // scope names, which an entry without `repo:` is then checked in.
+        let outside_scope = repo_checkout.as_ref().and_then(|repo_checkout| {
+            let actual = repo_checkout.repository.as_deref()?;
+            let expected = checkout.scope_repository?;
+            (!actual.eq_ignore_ascii_case(expected)).then_some((actual, expected))
+        });
+        let mut entries_outside_scope = Vec::new();
+        let mut missing_without_repo = false;
         for (index, script) in scripts.iter().enumerate() {
             let Some(script) = script.as_mapping() else {
                 errors.push(format!("reusable_scripts[{index}] must be an object"));
@@ -82,16 +180,34 @@ pub fn validate_artifact_references(
                 ));
                 continue;
             }
+            let declared = match declared_repository(index, script, owner) {
+                Ok(declared) => declared,
+                Err(message) => {
+                    errors.push(message);
+                    continue;
+                }
+            };
             if owner == "repo" {
-                if validate_repo_script_reference(
-                    index,
-                    path,
-                    required,
-                    repo_root.as_deref(),
+                let outcome = validate_repo_script_reference(
+                    RepoScript {
+                        index,
+                        path,
+                        required,
+                        declared: declared.as_deref(),
+                    },
+                    repo_checkout.as_ref(),
                     &mut errors,
                     &mut references,
-                )? {
-                    repo_checked += 1;
+                )?;
+                match outcome {
+                    RepoScriptOutcome::Checked => repo_checked += 1,
+                    RepoScriptOutcome::MissingRequired if declared.is_none() => {
+                        missing_without_repo = true;
+                    }
+                    RepoScriptOutcome::MissingRequired | RepoScriptOutcome::NotChecked => {}
+                }
+                if declared.is_none() && outside_scope.is_some() {
+                    entries_outside_scope.push(index);
                 }
                 continue;
             }
@@ -109,6 +225,19 @@ pub fn validate_artifact_references(
                 &mut references,
             )?;
         }
+        if let (Some(repo_checkout), Some((actual, expected))) = (&repo_checkout, outside_scope)
+            && !entries_outside_scope.is_empty()
+        {
+            warnings.push(outside_scope_warning(
+                &entries_outside_scope,
+                repo_checkout.root,
+                actual,
+                expected,
+            ));
+        }
+        if missing_without_repo {
+            errors.push(MISSING_REPO_SCRIPT_HINT.to_string());
+        }
     }
 
     for (index, path) in step_artifact_runs(mapping)? {
@@ -119,20 +248,106 @@ pub fn validate_artifact_references(
         }
     }
 
-    if !errors.is_empty() {
-        return Err(error::safety_violation(format!(
-            "workflow artifact validation failed: {}",
-            errors.join("; ")
-        )));
-    }
-    Ok(WorkflowArtifactReport {
-        checked: references
-            .iter()
-            .filter(|reference| reference.owner == "knowledge_store")
-            .count(),
-        repo_checked,
-        references,
+    Ok(WorkflowArtifactCheck {
+        report: WorkflowArtifactReport {
+            checked: references
+                .iter()
+                .filter(|reference| reference.owner == "knowledge_store")
+                .count(),
+            repo_checked,
+            references,
+            warnings,
+        },
+        errors,
     })
+}
+
+/// The checkout `owner: repo` entries resolve beneath, and the repository
+/// its `origin` remote names.
+struct RepoCheckout<'a> {
+    root: &'a Path,
+    repository: Option<String>,
+}
+
+/// One `owner: repo` entry of `reusable_scripts`.
+#[derive(Clone, Copy)]
+struct RepoScript<'a> {
+    index: usize,
+    path: &'a str,
+    required: bool,
+    /// The repository the entry names with `repo:`.
+    declared: Option<&'a str>,
+}
+
+/// What checking one `owner: repo` entry found.
+enum RepoScriptOutcome {
+    /// The script is in the checkout and passed every check.
+    Checked,
+    /// A required script is not in the checkout.
+    MissingRequired,
+    /// An optional script that is absent, or a problem already reported.
+    NotChecked,
+}
+
+fn is_repo_entry(script: &YamlValue) -> bool {
+    script
+        .as_mapping()
+        .and_then(|script| yaml_get(script, "owner"))
+        .and_then(YamlValue::as_str)
+        == Some("repo")
+}
+
+/// The repository the `origin` remote of the checkout at `root` names.
+fn checkout_repository(root: &Path) -> Option<String> {
+    scope::scope_repository(&scope::detect_scope_in(root)).map(str::to_string)
+}
+
+/// The repository an entry names with `repo:`, written as a project scope
+/// without its `project:` prefix. Only an `owner: repo` entry may name one.
+fn declared_repository(
+    index: usize,
+    script: &serde_yaml::Mapping,
+    owner: &str,
+) -> std::result::Result<Option<String>, String> {
+    let Some(value) = yaml_get(script, "repo") else {
+        return Ok(None);
+    };
+    if owner != "repo" {
+        return Err(format!(
+            "reusable_scripts[{index}] repo applies only to owner: repo"
+        ));
+    }
+    match value.as_str() {
+        Some(repository) if scope::validate_scope(&format!("project:{repository}")).is_ok() => {
+            Ok(Some(repository.to_string()))
+        }
+        _ => Err(format!(
+            "reusable_scripts[{index}] repo must name a repository as <owner>/<repo> or \
+             <host>/<path>, without project:"
+        )),
+    }
+}
+
+fn outside_scope_warning(
+    indices: &[usize],
+    root: &Path,
+    actual: &str,
+    expected: &str,
+) -> WorkflowArtifactWarning {
+    let entries = indices
+        .iter()
+        .map(usize::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    WorkflowArtifactWarning {
+        code: "script_repo_outside_scope",
+        hint: format!(
+            "checked reusable_scripts[{entries}] (no repo:) in {}, a checkout of {actual}, while \
+             the workflow scope names {expected}; add repo: {actual} to each entry whose script \
+             lives there",
+            root.display()
+        ),
+    }
 }
 
 fn resolve_repo_root(path: &Path) -> Result<PathBuf> {
@@ -182,60 +397,81 @@ fn validate_repo_relative_path(path: &str) -> std::result::Result<(), String> {
 }
 
 fn validate_repo_script_reference(
-    index: usize,
-    path: &str,
-    required: bool,
-    repo_root: Option<&Path>,
+    script: RepoScript<'_>,
+    checkout: Option<&RepoCheckout<'_>>,
     errors: &mut Vec<String>,
     references: &mut Vec<WorkflowArtifactReference>,
-) -> Result<bool> {
+) -> Result<RepoScriptOutcome> {
+    let RepoScript {
+        index,
+        path,
+        required,
+        declared,
+    } = script;
+    let reference = || WorkflowArtifactReference {
+        path: path.to_string(),
+        owner: "repo".to_string(),
+        required,
+        repo: declared.map(str::to_string),
+        manifest_entry: None,
+        checksum: None,
+    };
     let error_count = errors.len();
-    let Some(repo_root) = repo_root else {
+    let Some(checkout) = checkout else {
         errors.push(format!(
             "reusable_scripts[{index}] owner repo requires --repo <DIR> for validation"
         ));
-        references.push(WorkflowArtifactReference {
-            path: path.to_string(),
-            owner: "repo".to_string(),
-            required,
-            manifest_entry: None,
-            checksum: None,
-        });
-        return Ok(false);
+        references.push(reference());
+        return Ok(RepoScriptOutcome::NotChecked);
     };
     if let Err(reason) = validate_repo_relative_path(path) {
         errors.push(format!(
             "reusable_scripts[{index}] unsafe repository path: {reason}"
         ));
-        return Ok(false);
+        return Ok(RepoScriptOutcome::NotChecked);
+    }
+    if let Some(expected) = declared {
+        let found = match checkout.repository.as_deref() {
+            Some(actual) if actual.eq_ignore_ascii_case(expected) => None,
+            Some(actual) => Some(format!(
+                "the checkout at {} is {actual}",
+                checkout.root.display()
+            )),
+            None => Some(format!(
+                "the checkout at {} has no origin remote that names a repository",
+                checkout.root.display()
+            )),
+        };
+        if let Some(found) = found {
+            errors.push(format!(
+                "reusable_scripts[{index}] belongs to {expected}, but {found}: {path}"
+            ));
+            references.push(reference());
+            return Ok(RepoScriptOutcome::NotChecked);
+        }
     }
 
     let components = Path::new(path).components().collect::<Vec<_>>();
-    let mut current = repo_root.to_path_buf();
+    let mut current = checkout.root.to_path_buf();
     for (component_index, component) in components.iter().enumerate() {
         let Component::Normal(component) = component else {
             errors.push(format!(
                 "reusable_scripts[{index}] unsafe repository path: {path}"
             ));
-            return Ok(false);
+            return Ok(RepoScriptOutcome::NotChecked);
         };
         current.push(component);
         let metadata = match fs::symlink_metadata(&current) {
             Ok(metadata) => metadata,
             Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
-                if required {
-                    errors.push(format!(
-                        "reusable_scripts[{index}] required repository script is missing: {path}"
-                    ));
+                references.push(reference());
+                if !required {
+                    return Ok(RepoScriptOutcome::NotChecked);
                 }
-                references.push(WorkflowArtifactReference {
-                    path: path.to_string(),
-                    owner: "repo".to_string(),
-                    required,
-                    manifest_entry: None,
-                    checksum: None,
-                });
-                return Ok(false);
+                errors.push(format!(
+                    "reusable_scripts[{index}] required repository script is missing: {path}"
+                ));
+                return Ok(RepoScriptOutcome::MissingRequired);
             }
             Err(source) => {
                 return Err(source)
@@ -246,20 +482,20 @@ fn validate_repo_script_reference(
             errors.push(format!(
                 "reusable_scripts[{index}] repository path contains a symlink: {path}"
             ));
-            return Ok(false);
+            return Ok(RepoScriptOutcome::NotChecked);
         }
         let is_last = component_index + 1 == components.len();
         if is_last && !metadata.is_file() {
             errors.push(format!(
                 "reusable_scripts[{index}] repository script is not a regular file: {path}"
             ));
-            return Ok(false);
+            return Ok(RepoScriptOutcome::NotChecked);
         }
         if !is_last && !metadata.is_dir() {
             errors.push(format!(
                 "reusable_scripts[{index}] repository path component is not a directory: {path}"
             ));
-            return Ok(false);
+            return Ok(RepoScriptOutcome::NotChecked);
         }
     }
     if !artifact_file_is_executable(&current)? {
@@ -267,14 +503,12 @@ fn validate_repo_script_reference(
             "reusable_scripts[{index}] repository script is not executable: {path}"
         ));
     }
-    references.push(WorkflowArtifactReference {
-        path: path.to_string(),
-        owner: "repo".to_string(),
-        required,
-        manifest_entry: None,
-        checksum: None,
-    });
-    Ok(errors.len() == error_count)
+    references.push(reference());
+    Ok(if errors.len() == error_count {
+        RepoScriptOutcome::Checked
+    } else {
+        RepoScriptOutcome::NotChecked
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -322,6 +556,7 @@ fn validate_one_artifact_reference(
             path: path.to_string(),
             owner: owner.to_string(),
             required,
+            repo: None,
             manifest_entry: Some(entry.name),
             checksum: None,
         });
@@ -359,6 +594,7 @@ fn validate_one_artifact_reference(
         path: path.to_string(),
         owner: owner.to_string(),
         required,
+        repo: None,
         manifest_entry: Some(entry.name),
         checksum: Some(actual_checksum),
     });

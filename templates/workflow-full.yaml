@@ -13,6 +13,7 @@ preconditions:
 reusable_scripts:
   - path: "scripts/<replace: project script>"
     owner: repo
+    # repo: "<owner>/<repo>"  # only when the script lives outside this workflow's project
     required: true
     purpose: "<replace: project-owned executable purpose>"
   - path: "artifacts/scripts/<replace: portable helper>"

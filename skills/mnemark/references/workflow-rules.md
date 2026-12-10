@@ -62,7 +62,7 @@ Allowed knowledge-store artifact paths are:
 - `artifacts/snippets/...`
 - `artifacts/references/...`
 
-Reject absolute paths, `..` path traversal, and paths that escape the active knowledge store. For `owner: knowledge_store`, resolve paths relative to the active knowledge store. For `owner: repo`, resolve paths relative to the current project root.
+Reject absolute paths, `..` path traversal, and paths that escape the active knowledge store. For `owner: knowledge_store`, resolve paths relative to the active knowledge store. For `owner: repo`, resolve paths relative to the root of a checkout of the repository the entry names with `repo:`, or of the workflow's project when it names none. Add `repo: <owner>/<repo>` (a project scope without `project:`) when the scripts live in a different repository from the one the workflow's scope names, such as a separate clone the workflow works in.
 
 When `steps[].run` uses an `artifacts/...` path, the workflow must also list that path in `reusable_scripts` with `owner: knowledge_store`.
 
@@ -78,11 +78,12 @@ mem workflow record <name> --result failure --note "failed at <step>: <why>"
 ```
 
 - The record response echoes the runbook's `post_run_memory` checklist; process every item before closing the work unit. If it reports `post_run_memory_missing`, add the section to the runbook with `mem update`.
+- Record from the checkout the run used, or pass `--repo <checkout>`: the record checks the runbook's reusable scripts there. If it reports `script_warnings`, a referenced script is missing or unusable, or was checked in a checkout of the wrong repository; report it, and propose a runbook update when a path or `repo:` is stale.
 - Save durable failures or lessons after a run.
 - Create new runbooks with `mem workflow new <name>` instead of writing YAML from scratch. A scaffold is an invalid draft until placeholders are replaced and `draft` is false; run `mem workflow validate --file <path>` before saving.
 - Propose updates to manual workflow memories instead of silently editing them.
 - Do not silently move scripts into or out of `artifacts/`; ask the user before changing ownership.
 - Use `mem workflow validate <name-or-id>` before relying on a stored workflow.
-- Use `mem workflow validate <name-or-id> --check-artifacts --repo <project-root>` when the workflow has reusable scripts. Knowledge-store entries are checked against the manifest, file, checksum, and executable bit; repository entries are constrained beneath the explicit root and checked as regular executable files.
+- Use `mem workflow validate <name-or-id> --check-artifacts --repo <project-root>` when the workflow has reusable scripts. Knowledge-store entries are checked against the manifest, file, checksum, and executable bit; repository entries are constrained beneath the explicit root and checked as regular executable files. An entry with `repo:` fails unless the `origin` remote of the `--repo` checkout names that repository. A `script_repo_outside_scope` warning means entries without `repo:` were checked in a checkout of a different repository than the workflow's scope names: confirm which repository holds the scripts before relying on them.
 - Use `--no-validate-workflow` only for deliberate migration or recovery.
 - Treat merge-created `workflow_validation_failed` ambiguity records as requiring human review before import or update.

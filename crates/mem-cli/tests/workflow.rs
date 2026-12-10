@@ -1,4 +1,6 @@
 use std::fs;
+use std::path::Path;
+use std::process::Command;
 
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -390,6 +392,316 @@ fn workflow_validate_rejects_non_executable_repo_scripts() {
         failed.contains("repository script is not executable"),
         "message: {failed}"
     );
+}
+
+/// Makes `dir` a checkout whose `origin` remote is `origin`.
+fn git_checkout(dir: &Path, origin: &str) {
+    fs::create_dir_all(dir).expect("checkout dir");
+    for args in [&["init", "-q"][..], &["remote", "add", "origin", origin]] {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .expect("run git");
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+/// A workflow whose one required `owner: repo` script is
+/// `scripts/release.sh`, with `entry` appended to that script's entry.
+fn repo_script_workflow(entry: &str) -> String {
+    format!(
+        "schema_version: 1\ngoal: Run a repository script.\ntriggers:\n  - release\nreusable_scripts:\n  - path: scripts/release.sh\n    owner: repo\n    required: true\n{entry}steps:\n  - id: release\n    check: script exists and is executable\n    run: scripts/release.sh\n    verify: release completed\nstop_conditions:\n  - script validation fails\n"
+    )
+}
+
+fn path_arg(path: &Path) -> &str {
+    path.to_str().expect("utf-8 path")
+}
+
+#[test]
+fn workflow_validate_checks_the_repository_a_script_names() {
+    let repo = TestRepo::new("workflow-script-repository");
+    repo.run(&["init"]);
+    let tools = repo.join("tools");
+    let app = repo.join("app");
+    let plain = repo.join("plain");
+    git_checkout(&tools, "git@github.com:example/tools.git");
+    git_checkout(&app, "https://github.com/example/app.git");
+    for checkout in [&tools, &app, &plain] {
+        write_file(checkout.join("scripts/release.sh"), "#!/bin/sh\n", true);
+    }
+    repo.run(&[
+        "save",
+        "--type",
+        "workflow",
+        "--name",
+        "named_repo_script",
+        "--tags",
+        r#"["workflow:named-repo-script"]"#,
+        "--content",
+        &repo_script_workflow("    repo: example/tools\n"),
+    ]);
+
+    let validated = repo.run(&[
+        "workflow",
+        "validate",
+        "named_repo_script",
+        "--check-artifacts",
+        "--repo",
+        path_arg(&tools),
+    ]);
+    let output: serde_json::Value = serde_json::from_str(&validated).expect("validate json");
+    assert_eq!(output["status"], "valid");
+    assert_eq!(output["artifact_checks"]["repo_checked"], 1);
+    assert_eq!(
+        output["artifact_checks"]["references"][0]["repo"],
+        "example/tools"
+    );
+
+    // The same file in a checkout of another repository is not the script.
+    let failed = repo.run_fail(&[
+        "workflow",
+        "validate",
+        "named_repo_script",
+        "--check-artifacts",
+        "--repo",
+        path_arg(&app),
+    ]);
+    assert!(
+        failed.contains("belongs to example/tools"),
+        "message: {failed}"
+    );
+    assert!(failed.contains("is example/app"), "message: {failed}");
+    assert!(!failed.contains("missing"), "message: {failed}");
+
+    let failed = repo.run_fail(&[
+        "workflow",
+        "validate",
+        "named_repo_script",
+        "--check-artifacts",
+        "--repo",
+        path_arg(&plain),
+    ]);
+    assert!(
+        failed.contains("has no origin remote that names a repository"),
+        "message: {failed}"
+    );
+}
+
+#[test]
+fn workflow_validate_warns_when_a_checkout_is_not_the_scope_repository() {
+    let repo = TestRepo::new("workflow-script-outside-scope");
+    repo.run(&["init"]);
+    let tools = repo.join("tools");
+    let app = repo.join("app");
+    git_checkout(&tools, "git@github.com:example/tools.git");
+    git_checkout(&app, "git@github.com:example/app.git");
+    write_file(tools.join("scripts/release.sh"), "#!/bin/sh\n", true);
+    repo.run(&[
+        "save",
+        "--type",
+        "workflow",
+        "--name",
+        "app_release",
+        "--scope",
+        "project:example/app",
+        "--tags",
+        r#"["workflow:app-release","project:example/app"]"#,
+        "--content",
+        &repo_script_workflow(""),
+    ]);
+
+    // Without repo:, a checkout of another repository still validates, and
+    // a warning names both repositories.
+    let validated = repo.run(&[
+        "workflow",
+        "validate",
+        "app_release",
+        "--scope",
+        "project:example/app",
+        "--check-artifacts",
+        "--repo",
+        path_arg(&tools),
+    ]);
+    let output: serde_json::Value = serde_json::from_str(&validated).expect("validate json");
+    assert_eq!(output["status"], "valid");
+    let warning = output["warnings"]
+        .as_array()
+        .and_then(|warnings| {
+            warnings
+                .iter()
+                .find(|warning| warning["code"] == "script_repo_outside_scope")
+        })
+        .unwrap_or_else(|| panic!("result: {output}"));
+    let hint = warning["hint"].as_str().expect("hint");
+    assert!(
+        hint.contains("reusable_scripts[0]")
+            && hint.contains("example/tools")
+            && hint.contains("example/app"),
+        "hint: {hint}"
+    );
+
+    // In a checkout of the scope's repository, a missing script says where
+    // else it may be.
+    let failed = repo.run_fail(&[
+        "workflow",
+        "validate",
+        "app_release",
+        "--scope",
+        "project:example/app",
+        "--check-artifacts",
+        "--repo",
+        path_arg(&app),
+    ]);
+    assert!(
+        failed.contains("required repository script is missing"),
+        "message: {failed}"
+    );
+    assert!(failed.contains("another repository"), "message: {failed}");
+}
+
+#[test]
+fn workflow_validate_rejects_a_malformed_script_repository() {
+    let repo = TestRepo::new("workflow-script-repository-value");
+    repo.run(&["init"]);
+    let tools = repo.join("tools");
+    git_checkout(&tools, "git@github.com:example/tools.git");
+    write_file(tools.join("scripts/release.sh"), "#!/bin/sh\n", true);
+
+    for (entry, expected) in [
+        (
+            "    repo: project:example/tools\n",
+            "repo must name a repository",
+        ),
+        ("    repo: tools\n", "repo must name a repository"),
+        (
+            "    repo: [example, tools]\n",
+            "repo must name a repository",
+        ),
+    ] {
+        let workflow_file = repo.join("workflow.yaml");
+        fs::write(&workflow_file, repo_script_workflow(entry)).expect("write workflow");
+        let failed = repo.run_fail(&[
+            "workflow",
+            "validate",
+            "--file",
+            path_arg(&workflow_file),
+            "--check-artifacts",
+            "--repo",
+            path_arg(&tools),
+        ]);
+        assert!(failed.contains(expected), "{entry}: {failed}");
+    }
+
+    let workflow_file = repo.join("artifact-workflow.yaml");
+    fs::write(
+        &workflow_file,
+        "schema_version: 1\ngoal: Use a helper.\ntriggers:\n  - help\nreusable_scripts:\n  - path: artifacts/scripts/helper.sh\n    owner: knowledge_store\n    repo: example/tools\nsteps:\n  - id: help\n    check: helper exists\nstop_conditions:\n  - helper is missing\n",
+    )
+    .expect("write workflow");
+    let failed = repo.run_fail(&[
+        "workflow",
+        "validate",
+        "--file",
+        path_arg(&workflow_file),
+        "--check-artifacts",
+    ]);
+    assert!(
+        failed.contains("repo applies only to owner: repo"),
+        "message: {failed}"
+    );
+}
+
+#[test]
+fn workflow_record_reports_script_problems_without_failing() {
+    let repo = TestRepo::new("workflow-record-scripts");
+    repo.run(&["init"]);
+    let app = repo.join("app");
+    let tools = repo.join("tools");
+    git_checkout(&app, "git@github.com:example/app.git");
+    git_checkout(&tools, "git@github.com:example/tools.git");
+    write_file(tools.join("scripts/release.sh"), "#!/bin/sh\n", true);
+    repo.run(&[
+        "save",
+        "--type",
+        "workflow",
+        "--name",
+        "app_release",
+        "--scope",
+        "project:example/app",
+        "--tags",
+        r#"["workflow:app-release","project:example/app"]"#,
+        "--content",
+        &repo_script_workflow(""),
+    ]);
+    let record = [
+        "workflow",
+        "record",
+        "app_release",
+        "--scope",
+        "project:example/app",
+        "--result",
+        "success",
+    ];
+    let script_warnings = |output: &str| -> Vec<String> {
+        let result: serde_json::Value = serde_json::from_str(output).expect("record json");
+        assert_eq!(result["status"], "recorded", "result: {result}");
+        result
+            .get("script_warnings")
+            .map(|warnings| {
+                warnings
+                    .as_array()
+                    .expect("script_warnings array")
+                    .iter()
+                    .map(|warning| warning.as_str().expect("warning text").to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    // Recorded in a checkout that lacks the script, the run still counts.
+    let warnings = script_warnings(&repo.run_in(&app, &record));
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("required repository script is missing")),
+        "warnings: {warnings:?}"
+    );
+
+    // Once the script is there, a record from anywhere in the checkout is quiet.
+    write_file(app.join("scripts/release.sh"), "#!/bin/sh\n", true);
+    let warnings = script_warnings(&repo.run_in(&app.join("scripts"), &record));
+    assert!(warnings.is_empty(), "warnings: {warnings:?}");
+
+    // Outside a checkout, it asks for one.
+    let warnings = script_warnings(&repo.run(&record));
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("requires --repo <DIR>")),
+        "warnings: {warnings:?}"
+    );
+
+    // --repo names the checkout, here one of another repository.
+    let mut with_repo = record.to_vec();
+    with_repo.extend(["--repo", path_arg(&tools)]);
+    let warnings = script_warnings(&repo.run(&with_repo));
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("example/tools") && warning.contains("example/app")),
+        "warnings: {warnings:?}"
+    );
+
+    let runs = repo.run(&record);
+    let result: serde_json::Value = serde_json::from_str(&runs).expect("record json");
+    assert_eq!(result["runs_total"], 5);
 }
 
 #[test]

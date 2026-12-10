@@ -26,7 +26,7 @@ pub(crate) fn cmd_workflow(app: &App, command: WorkflowCommand) -> Result<()> {
         WorkflowCommand::List(args) => listing::list(app, &conn, args),
         WorkflowCommand::Show(args) => show::show(app, &conn, args),
         WorkflowCommand::Find(args) => listing::find(app, &conn, args),
-        WorkflowCommand::Record(args) => record::record(&conn, args),
+        WorkflowCommand::Record(args) => record::record(app, &conn, args),
         WorkflowCommand::Validate(args) => validate::validate_stored(app, &conn, args),
         WorkflowCommand::New(_) => unreachable!("workflow new handled before store access"),
     }

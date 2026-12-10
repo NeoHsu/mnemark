@@ -174,7 +174,8 @@ from, is rebuildable local state.
 | `query --touch` | Access telemetry | None | None |
 | `query --repair-index`, `reindex` | None | Tantivy index and index metadata | None |
 | `graph rebuild` | None | Replaces graph projection and its metadata | None |
-| `save`, update/supersede/delete, `gc`, `audit --fix`, workflow record, ambiguity writes | SQLite durable state | Index update; the graph projection reads as stale | None |
+| `save`, update/supersede/delete, `gc`, `audit --fix`, ambiguity writes | SQLite durable state | Index update; the graph projection reads as stale | None |
+| `workflow record` | SQLite durable state | Index update; the graph projection reads as stale. Also inspects the store and repository files the runbook's reusable scripts reference, beneath `--repo` or the current checkout | None |
 | Graph ingest/accept/reject | Durable semantic edge/revision and ambiguity state | Graph projection refresh | None |
 | Artifact add/update/remove | `manifest.toml` and artifact files | None; the graph projection reads as stale | None |
 | `init` | New store and schema | New Tantivy index and permission hardening | None |

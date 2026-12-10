@@ -51,7 +51,7 @@ mem workflow show <REFERENCE> [--checklist{default=false}] [--scope <SCOPE>{defa
 mem workflow find <INTENT> [--limit <LIMIT>] [--scope <SCOPE>]
 mem workflow validate [<REFERENCE>] [--check-artifacts{default=false}] [--file <FILE>{conflicts=reference}] [--repo <DIR>] [--scope <SCOPE>{default=auto}]
 mem workflow new <NAME> [--examples <EXAMPLES>{default=minimal}] [--force{default=false}] [--output <FILE>]
-mem workflow record <REFERENCE> --result <RESULT> [--note <NOTE>] [--redact-secrets{default=false}] [--scope <SCOPE>{default=auto}] [--source <SOURCE>{default=agent}] [--user-confirmed{default=false}]
+mem workflow record <REFERENCE> --result <RESULT> [--note <NOTE>] [--redact-secrets{default=false}] [--repo <DIR>] [--scope <SCOPE>{default=auto}] [--source <SOURCE>{default=agent}] [--user-confirmed{default=false}]
 mem artifact
 mem artifact list
 mem artifact check

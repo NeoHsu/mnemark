@@ -52,6 +52,23 @@ impl TestRepo {
         run_fail(self.path(), args)
     }
 
+    /// Runs `mem` on this store from `dir`, for a command that reads the
+    /// checkout it runs in.
+    pub fn run_in(&self, dir: &Path, args: &[&str]) -> String {
+        let output = repo_command(self.path(), args)
+            .current_dir(dir)
+            .output()
+            .expect("run mem in directory");
+        assert!(
+            output.status.success(),
+            "command failed: {:?}\nstdout={}\nstderr={}",
+            args,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).expect("utf8 stdout")
+    }
+
     pub fn run_with_env(&self, args: &[&str], key: &str, value: &str) -> String {
         let output = repo_command(self.path(), args)
             .env(key, value)

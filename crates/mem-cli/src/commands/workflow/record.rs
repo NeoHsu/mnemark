@@ -1,7 +1,7 @@
 use super::super::*;
 use super::listing::workflow_scope_filter;
 
-pub(super) fn record(conn: &Connection, args: WorkflowRecordArgs) -> Result<()> {
+pub(super) fn record(app: &App, conn: &Connection, args: WorkflowRecordArgs) -> Result<()> {
     let scope_filter = workflow_scope_filter(Some(&args.scope))?;
     let scope_refs = scope_filter
         .as_ref()
@@ -67,5 +67,43 @@ pub(super) fn record(conn: &Connection, args: WorkflowRecordArgs) -> Result<()> 
     } else {
         response["post_run_memory"] = json!(post_run);
     }
+    // Check the runbook's scripts as the run ends, so that a script that
+    // moved, or a checkout of another repository, shows up without
+    // `workflow validate --check-artifacts`. A problem never fails the record.
+    let script_warnings = script_warnings(app, &workflow, args.repo.as_deref());
+    if !script_warnings.is_empty() {
+        response["script_warnings"] = json!(script_warnings);
+    }
     print_json_pretty(&response)
+}
+
+/// Problems with the scripts a runbook references, checked beneath `repo`,
+/// or else beneath the checkout that contains the current directory.
+fn script_warnings(app: &App, workflow: &Memory, repo: Option<&Path>) -> Vec<String> {
+    let content = workflow.content.as_deref().unwrap_or_default();
+    if !workflow_core::references_scripts(content) {
+        return Vec::new();
+    }
+    let current_checkout = match repo {
+        Some(_) => None,
+        None => scope::repository_root(Path::new(".")),
+    };
+    let checkout = workflow_core::ScriptCheckout {
+        root: repo.or(current_checkout.as_deref()),
+        scope_repository: scope::scope_repository(&workflow.scope),
+    };
+    match workflow_core::check_artifact_references(content, &app.root, checkout) {
+        Ok(check) => check
+            .errors
+            .into_iter()
+            .chain(
+                check
+                    .report
+                    .warnings
+                    .into_iter()
+                    .map(|warning| warning.hint),
+            )
+            .collect(),
+        Err(error) => vec![format!("scripts were not checked: {error:#}")],
+    }
 }

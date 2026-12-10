@@ -8,7 +8,9 @@ mod artifacts;
 mod checklist;
 
 pub use artifacts::{
-    WorkflowArtifactReference, WorkflowArtifactReport, validate_artifact_references,
+    ScriptCheckout, WorkflowArtifactCheck, WorkflowArtifactReference, WorkflowArtifactReport,
+    WorkflowArtifactWarning, check_artifact_references, references_scripts,
+    validate_artifact_references,
 };
 pub use checklist::{outputs, post_run_memory, render_checklist};
 

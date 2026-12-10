@@ -97,6 +97,12 @@ pub(crate) struct WorkflowRecordArgs {
     pub(crate) user_confirmed: bool,
     #[arg(long, help = "Explicitly redact secret-like values from the run note")]
     pub(crate) redact_secrets: bool,
+    #[arg(
+        long,
+        value_name = "DIR",
+        help = "Checkout used to check owner: repo scripts; defaults to the checkout of the current directory"
+    )]
+    pub(crate) repo: Option<PathBuf>,
 }
 
 #[derive(Args)]

@@ -1,3 +1,6 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
 use anyhow::Result;
 
 use crate::error;
@@ -81,17 +84,53 @@ fn valid_component(value: &str) -> bool {
 /// The scope `auto` resolves to in the current directory: the project scope
 /// of the `origin` remote, or `global` when there is none to derive.
 pub fn detect_scope() -> Result<String> {
-    let output = std::process::Command::new("git")
-        .args(["remote", "get-url", "origin"])
-        .output();
-    let Ok(output) = output else {
-        return Ok("global".to_string());
+    let mut command = Command::new("git");
+    command.args(["remote", "get-url", "origin"]);
+    Ok(origin_scope(&mut command))
+}
+
+/// The scope `auto` would resolve to in `dir`, a directory inside a checkout.
+pub fn detect_scope_in(dir: &Path) -> String {
+    let mut command = Command::new("git");
+    command
+        .arg("-C")
+        .arg(dir)
+        .args(["remote", "get-url", "origin"]);
+    origin_scope(&mut command)
+}
+
+/// The repository a project scope names, such as `owner/repo` for
+/// `project:owner/repo`; `None` for `global`.
+pub fn scope_repository(scope: &str) -> Option<&str> {
+    scope.strip_prefix("project:")
+}
+
+/// The top directory of the checkout that contains `dir`, or `None` when
+/// `dir` is not inside one.
+pub fn repository_root(dir: &Path) -> Option<PathBuf> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let root = String::from_utf8(output.stdout).ok()?;
+    let root = root.trim_end_matches(['\n', '\r']);
+    (!root.is_empty()).then(|| PathBuf::from(root))
+}
+
+fn origin_scope(command: &mut Command) -> String {
+    let Ok(output) = command.output() else {
+        return "global".to_string();
     };
     if !output.status.success() {
-        return Ok("global".to_string());
+        return "global".to_string();
     }
     let remote = String::from_utf8_lossy(&output.stdout);
-    Ok(remote_to_scope(remote.trim()))
+    remote_to_scope(remote.trim())
 }
 
 /// The scope of the repository a git remote points at.
@@ -428,5 +467,53 @@ mod tests {
         let long = format!("project:{}/repo", vec!["a".repeat(50); 6].join("/"));
         assert!(long.len() > MAX_SCOPE_LEN);
         assert!(validate_scope(&long).is_err());
+    }
+
+    #[test]
+    fn a_directory_reports_the_scope_and_root_of_its_checkout() {
+        let checkout = tempfile::tempdir().expect("checkout");
+        for args in [
+            &["init", "-q"][..],
+            &[
+                "remote",
+                "add",
+                "origin",
+                "git@github.com:example/tools.git",
+            ],
+        ] {
+            let output = Command::new("git")
+                .arg("-C")
+                .arg(checkout.path())
+                .args(args)
+                .output()
+                .expect("run git");
+            assert!(output.status.success(), "git {args:?}: {output:?}");
+        }
+        let nested = checkout.path().join("scripts");
+        std::fs::create_dir_all(&nested).expect("nested dir");
+
+        assert_eq!(detect_scope_in(&nested), "project:example/tools");
+        let root = repository_root(&nested).expect("checkout root");
+        assert_eq!(
+            root.canonicalize().expect("canonical root"),
+            checkout.path().canonicalize().expect("canonical checkout")
+        );
+
+        let outside = tempfile::tempdir().expect("outside");
+        assert_eq!(detect_scope_in(outside.path()), "global");
+        assert!(repository_root(outside.path()).is_none());
+    }
+
+    #[test]
+    fn a_project_scope_names_its_repository() {
+        assert_eq!(
+            scope_repository("project:example/tools"),
+            Some("example/tools")
+        );
+        assert_eq!(
+            scope_repository("project:git.example.com/group/tools"),
+            Some("git.example.com/group/tools")
+        );
+        assert_eq!(scope_repository("global"), None);
     }
 }

@@ -5,15 +5,32 @@ fn artifact_report(
     app: &App,
     content: &str,
     args: &WorkflowValidateArgs,
+    scope_repository: Option<&str>,
 ) -> Result<Option<workflow_core::WorkflowArtifactReport>> {
     if !args.check_artifacts {
         return Ok(None);
     }
-    workflow_core::validate_artifact_references(content, &app.root, args.repo.as_deref()).map(Some)
+    let checkout = workflow_core::ScriptCheckout {
+        root: args.repo.as_deref(),
+        scope_repository,
+    };
+    workflow_core::validate_artifact_references(content, &app.root, checkout).map(Some)
 }
 
-fn add_quality_warnings(result: &mut Value, content: &str) {
-    let mut warnings = Vec::new();
+fn add_warnings(
+    result: &mut Value,
+    content: &str,
+    artifact_report: Option<&workflow_core::WorkflowArtifactReport>,
+) {
+    let mut warnings = artifact_report
+        .map(|report| {
+            report
+                .warnings
+                .iter()
+                .map(|warning| json!(warning))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
     if workflow_core::post_run_memory(content).is_empty() {
         warnings.push(json!({
             "code": "no_post_run_memory",
@@ -38,7 +55,9 @@ pub(super) fn validate_file(app: &App, args: WorkflowValidateArgs) -> Result<()>
         .ok_or_else(|| mem_core::error::usage("workflow validate --file requires a file path"))?;
     let content = required_content(None, Some(path))?;
     workflow_core::validate_content(&content)?;
-    let artifact_report = artifact_report(app, &content, &args)?;
+    // A workflow file has no scope yet, so only a `repo:` it names says
+    // which repository its scripts belong to.
+    let artifact_report = artifact_report(app, &content, &args, None)?;
     let mut result = json!({
         "status": "valid",
         "source": "file",
@@ -46,7 +65,7 @@ pub(super) fn validate_file(app: &App, args: WorkflowValidateArgs) -> Result<()>
         "scope_and_tags_checked": false,
         "artifact_checks": artifact_report
     });
-    add_quality_warnings(&mut result, &content);
+    add_warnings(&mut result, &content, artifact_report.as_ref());
     print_json_pretty(&result)
 }
 
@@ -65,7 +84,12 @@ pub(super) fn validate_stored(
     let workflow = workflow_by_ref_in_scopes(conn, reference, scope_refs.as_deref())?;
     workflow_core::validate_record(&workflow)?;
     let content = workflow.content.as_deref().unwrap_or_default();
-    let artifact_report = artifact_report(app, content, &args)?;
+    let artifact_report = artifact_report(
+        app,
+        content,
+        &args,
+        scope::scope_repository(&workflow.scope),
+    )?;
     let mut result = json!({
         "status": "valid",
         "source": "store",
@@ -74,6 +98,6 @@ pub(super) fn validate_stored(
         "scope_and_tags_checked": true,
         "artifact_checks": artifact_report
     });
-    add_quality_warnings(&mut result, content);
+    add_warnings(&mut result, content, artifact_report.as_ref());
     print_json_pretty(&result)
 }

@@ -80,6 +80,31 @@ evidence-bearing context. It does not execute workflow commands.
 
 Reusable executable logic belongs either in the current repository, such as `scripts/build-release.sh`, or in `artifacts/` under the active knowledge store when it is cross-project knowledge-store material. Workflow content should reference those paths and record checks, safety gates, and expected outputs instead of embedding script bodies. Validate both ownership classes with `mem workflow validate <name> --check-artifacts --repo <project-root>`; repository paths are constrained beneath that explicit root and must be regular executable files.
 
+A workflow can be found in one repository while its scripts live in another,
+such as a workflow scoped to a meta-repository that works in a separate clone.
+Name that repository on the entry with `repo:`, written like a project scope
+without `project:`: `<owner>/<repo>` on github.com, `<host>/<path>` elsewhere.
+Validation then requires the `origin` remote of the `--repo` checkout to name
+that repository, and reports a checkout of any other repository as such rather
+than as missing scripts. An entry without `repo:` is checked in whatever
+checkout `--repo` names. When that checkout is not of the repository the
+workflow's project scope names, validation still passes and returns a
+non-blocking `script_repo_outside_scope` warning.
+
+```yaml
+reusable_scripts:
+  - path: .githooks/pre-push
+    owner: repo
+    repo: example/service
+    required: true
+```
+
+`mem workflow record` checks the same references after every run, beneath
+`--repo` or else the checkout that contains the current directory. It records
+the run either way and lists each problem under `script_warnings`, so a script
+that moved, or a run checked against the wrong checkout, shows up without a
+separate validation.
+
 When a workflow run repeatedly needs generated helper code, agents should
 propose extracting it instead of rewriting it inline: use a repository script
 for project-specific logic, or a knowledge-store artifact for cross-project
