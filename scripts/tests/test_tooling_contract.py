@@ -168,6 +168,16 @@ class ToolingContractTests(unittest.TestCase):
             self.assertIn(f"needs.{dependency}.result == 'success'", host)
         self.assertNotIn("result == 'skipped'", host)
 
+    def test_release_fails_a_tag_run_that_published_nothing(self) -> None:
+        # A skipped host leaves every other job green, as when GitHub Actions
+        # drops a plan output that holds text it masks as a credential.
+        published = self.release.split("\n  published:\n", 1)[1]
+        self.assertIn(
+            "if: ${{ always() && needs.plan.outputs.publishing == 'true' }}", published
+        )
+        self.assertIn("      - host\n", published)
+        self.assertIn("if: needs.host.result != 'success'", published)
+
     def test_integration_tests_share_one_harness(self) -> None:
         self.assertFalse(self.cli_manifest["package"]["autotests"])
         targets = {target["name"] for target in self.cli_manifest["test"]}

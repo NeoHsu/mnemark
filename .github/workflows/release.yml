@@ -612,3 +612,23 @@ jobs:
             tag_args+=("$DIST_TAG_FLAG")
           fi
           dist host "${tag_args[@]}" --steps=announce --output-format=json
+
+  published:
+    name: require a published release
+    timeout-minutes: 5
+    needs:
+      - plan
+      - host
+    # A skipped host leaves every other job green, as when GitHub Actions drops
+    # a plan output that holds text it masks as a credential.
+    if: ${{ always() && needs.plan.outputs.publishing == 'true' }}
+    runs-on: ubuntu-22.04
+    permissions: {}
+    steps:
+      - name: Fail a tag run that published no release
+        if: needs.host.result != 'success'
+        env:
+          HOST_RESULT: ${{ needs.host.result }}
+        run: |
+          echo "::error::host finished as ${HOST_RESULT}, so this tag run published no release; check the plan job for a dropped output"
+          exit 1
