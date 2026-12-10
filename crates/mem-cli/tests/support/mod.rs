@@ -159,7 +159,7 @@ impl TestRuntimeStore {
             .current_dir(&self.run_dir)
             .env("MNEMARK_HOME", &self.home)
             .env_remove("MNEMARK_LOCK_TIMEOUT");
-        for key in READ_ONLY_ENV {
+        for key in AMBIENT_ENV {
             command.env_remove(key);
         }
         command.args(args);
@@ -184,7 +184,7 @@ impl TestRuntimeStore {
             .env("PATH", path)
             .env("MNEMARK_HOME", &self.home)
             .env_remove("MNEMARK_LOCK_TIMEOUT");
-        for key in READ_ONLY_ENV {
+        for key in AMBIENT_ENV {
             command.env_remove(key);
         }
         command.output().expect("run sh")
@@ -211,7 +211,7 @@ fn run_installed_mem(mem: &Path, run_dir: &Path, home: &Path, args: &[&str]) -> 
     for attempt in 0..5 {
         let mut command = Command::new(mem);
         command.current_dir(run_dir).env("MNEMARK_HOME", home);
-        for key in READ_ONLY_ENV {
+        for key in AMBIENT_ENV {
             command.env_remove(key);
         }
         match command.args(args).output() {
@@ -290,13 +290,22 @@ fn seed_repo(dir: &Path) {
     .expect("schema");
 }
 
-/// Read-only guards a developer shell may set; tests opt in explicitly.
-const READ_ONLY_ENV: [&str; 2] = ["MNEMARK_PROPOSAL_HINT", "MNEMARK_READ_ONLY"];
+/// What the shell that runs the tests may set: the read-only guards of a
+/// developer shell, and the variables by which `mem` knows the coding agent
+/// that runs it. Tests opt in explicitly.
+const AMBIENT_ENV: [&str; 6] = [
+    "MNEMARK_PROPOSAL_HINT",
+    "MNEMARK_READ_ONLY",
+    "MNEMARK_ACTOR",
+    "CLAUDECODE",
+    "CODEX_THREAD_ID",
+    "PI_CODING_AGENT",
+];
 
 fn repo_command(repo: &Path, args: &[&str]) -> Command {
     let mut command = Command::new(mem_bin());
     command.current_dir(repo);
-    for key in READ_ONLY_ENV {
+    for key in AMBIENT_ENV {
         command.env_remove(key);
     }
     if !args.contains(&"--home") {

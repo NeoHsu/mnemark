@@ -1,5 +1,7 @@
 use std::fs;
 
+use serde_json::Value;
+
 use crate::support::{TestRepo, TestRuntimeStore, contract_floor_release, temp_path};
 
 #[test]
@@ -344,7 +346,7 @@ fn setup_upgrades_legacy_policy_block() {
     ]);
     let result: serde_json::Value = serde_json::from_str(&output).expect("setup json");
     assert_eq!(result["policy"]["status"], "upgraded");
-    assert_eq!(result["session_hook"]["status"], "policy_prose");
+    assert_eq!(result["session_hook"]["status"], "installed");
 
     let content = fs::read_to_string(base.join(".codex/AGENTS.md")).expect("agents");
     assert!(content.contains("<!-- mnemark-policy v8 -->"));
@@ -384,11 +386,64 @@ fn assert_all_skill_references_exist(skill_root: &std::path::Path) {
 }
 
 #[test]
-fn setup_gemini_has_no_skill_dir_and_list_reports_platforms() {
+fn setup_wires_antigravity_and_opencode_skills_and_list_reports_platforms() {
     let repo = TestRepo::new("setup-gemini");
     let base = temp_path("setup-gemini-base");
     fs::create_dir_all(&base).expect("base dir");
+    let shared = base.join(".agents/skills/mnemark");
 
+    // Antigravity reads `~/.gemini/config/skills`, so it gets a link to the
+    // shared copy; OpenCode reads `~/.agents/skills` itself and gets none.
+    for (platform, instructions, skill_status) in [
+        ("antigravity", ".gemini/GEMINI.md", "linked"),
+        ("opencode", ".config/opencode/AGENTS.md", "shared"),
+    ] {
+        let output = repo.run(&[
+            "setup",
+            platform,
+            "--base-dir",
+            base.to_str().expect("base"),
+        ]);
+        let result: serde_json::Value = serde_json::from_str(&output).expect("setup json");
+        assert_eq!(
+            result["skill"]["platform"]["status"], skill_status,
+            "{result}"
+        );
+        assert!(shared.join("SKILL.md").exists());
+        assert!(base.join(instructions).exists());
+
+        let doctor: serde_json::Value = serde_json::from_str(&repo.run(&[
+            "doctor",
+            "--platform",
+            platform,
+            "--base-dir",
+            base.to_str().expect("base"),
+        ]))
+        .expect("doctor json");
+        let skill_check = doctor["checks"]
+            .as_array()
+            .expect("checks")
+            .iter()
+            .find(|check| check["id"] == format!("{platform}.skill"))
+            .unwrap_or_else(|| panic!("no skill check for {platform}: {doctor}"));
+        assert_eq!(skill_check["status"], "ok", "{skill_check}");
+    }
+    let link = base.join(".gemini/config/skills/mnemark");
+    assert!(
+        fs::symlink_metadata(&link)
+            .expect("antigravity skill link")
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        fs::canonicalize(&link).expect("link target"),
+        fs::canonicalize(&shared).expect("shared skill")
+    );
+    assert!(link.join("SKILL.md").exists());
+    assert!(!base.join(".gemini/skills").exists());
+    assert!(!base.join(".config/opencode/skills").exists());
+
+    // The platform's name before 0.13 still reaches it.
     let output = repo.run(&[
         "setup",
         "gemini-cli",
@@ -396,21 +451,47 @@ fn setup_gemini_has_no_skill_dir_and_list_reports_platforms() {
         base.to_str().expect("base"),
     ]);
     let result: serde_json::Value = serde_json::from_str(&output).expect("setup json");
-    assert_eq!(result["skill"]["status"], "unsupported");
-    assert!(base.join(".agents/skills/mnemark/SKILL.md").exists());
-    assert!(base.join(".gemini/GEMINI.md").exists());
+    assert_eq!(result["platform"], "antigravity", "{result}");
+    assert_eq!(result["skill"]["status"], "up_to_date", "{result}");
+    let doctor: serde_json::Value = serde_json::from_str(&repo.run(&[
+        "doctor",
+        "--platform",
+        "gemini-cli",
+        "--base-dir",
+        base.to_str().expect("base"),
+    ]))
+    .expect("doctor json");
+    assert!(
+        doctor["checks"]
+            .as_array()
+            .expect("checks")
+            .iter()
+            .any(|check| check["id"] == "antigravity.skill"),
+        "{doctor}"
+    );
 
     let listing = repo.run(&["setup", "list"]);
     let platforms: serde_json::Value = serde_json::from_str(&listing).expect("list json");
-    let names: Vec<&str> = platforms
+    let modes: Vec<(&str, &str)> = platforms
         .as_array()
         .expect("array")
         .iter()
-        .map(|p| p["name"].as_str().expect("name"))
+        .map(|p| {
+            (
+                p["name"].as_str().expect("name"),
+                p["skill_mode"].as_str().expect("skill mode"),
+            )
+        })
         .collect();
     assert_eq!(
-        names,
-        vec!["claude-code", "codex", "pi", "gemini-cli", "opencode"]
+        modes,
+        vec![
+            ("claude-code", "symlink"),
+            ("codex", "symlink"),
+            ("pi", "shared"),
+            ("antigravity", "symlink"),
+            ("opencode", "shared")
+        ]
     );
     fs::remove_dir_all(base).ok();
 }
@@ -700,6 +781,277 @@ fn claude_hook_puts_why_memory_is_unavailable_on_stdout() {
     let unmigrated = run_hook(&store, &command);
     assert_unavailable(&unmigrated, "store schema v5 is older than", 2);
     assert!(unmigrated.contains("mem migrate --dry-run"), "{unmigrated}");
+
+    fs::remove_dir_all(base).ok();
+}
+
+/// The check that `mem doctor --platform` reports under `id`.
+fn doctor_check(repo: &TestRepo, platform: &str, base: &std::path::Path, id: &str) -> Value {
+    let doctor: Value = serde_json::from_str(&repo.run(&[
+        "doctor",
+        "--platform",
+        platform,
+        "--base-dir",
+        base.to_str().expect("base"),
+    ]))
+    .expect("doctor json");
+    doctor["checks"]
+        .as_array()
+        .expect("checks")
+        .iter()
+        .find(|check| check["id"] == id)
+        .unwrap_or_else(|| panic!("no {id} check: {doctor}"))
+        .clone()
+}
+
+fn read_json(path: &std::path::Path) -> Value {
+    serde_json::from_str(&fs::read_to_string(path).expect("read json file")).expect("json file")
+}
+
+#[test]
+fn setup_codex_wires_a_session_hook_and_says_that_codex_must_trust_it() {
+    let repo = TestRepo::new("setup-codex-hook");
+    let base = temp_path("setup-codex-hook-base");
+    let hooks_path = base.join(".codex/hooks.json");
+    fs::create_dir_all(base.join(".codex")).expect("base dir");
+    fs::write(
+        &hooks_path,
+        r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo bye"}]}]}}"#,
+    )
+    .expect("seed hooks");
+    let setup = [
+        "setup",
+        "codex",
+        "--base-dir",
+        base.to_str().expect("base"),
+        "--no-skill",
+    ];
+
+    let absent = doctor_check(&repo, "codex", &base, "codex.session_hook");
+    assert_eq!(absent["status"], "warn", "{absent}");
+    assert!(
+        absent["fix"]
+            .as_str()
+            .expect("fix")
+            .contains("mem setup codex")
+    );
+
+    let result: Value = serde_json::from_str(&repo.run(&setup)).expect("setup json");
+    assert_eq!(result["session_hook"]["status"], "installed", "{result}");
+    assert_eq!(
+        result["session_hook"]["target"],
+        hooks_path.display().to_string()
+    );
+    assert!(
+        result["session_hook"]["next_step"]
+            .as_str()
+            .expect("next step")
+            .contains("run /hooks and trust"),
+        "{result}"
+    );
+
+    let hooks = read_json(&hooks_path);
+    assert_eq!(hooks["hooks"]["Stop"][0]["hooks"][0]["command"], "echo bye");
+    let handler = &hooks["hooks"]["SessionStart"][0]["hooks"][0];
+    assert_eq!(handler["type"], "command");
+    assert_eq!(handler["timeout"], 15);
+    // The same command as Claude Code: Codex also reads plain text.
+    assert!(
+        handler["command"]
+            .as_str()
+            .expect("command")
+            .starts_with(&format!(
+                "mem --read-only prime --skill-version {} 2>&1 || ",
+                env!("CARGO_PKG_VERSION")
+            )),
+        "{handler}"
+    );
+    let check = doctor_check(&repo, "codex", &base, "codex.session_hook");
+    assert_eq!(check["status"], "ok", "{check}");
+
+    // Nothing changed the second time, so there is nothing new to trust.
+    let result: Value = serde_json::from_str(&repo.run(&setup)).expect("setup json");
+    assert_eq!(result["session_hook"]["status"], "already_present");
+    assert!(
+        result["session_hook"].get("next_step").is_none(),
+        "{result}"
+    );
+    assert_eq!(read_json(&hooks_path), hooks);
+
+    let skipped: Value = serde_json::from_str(&repo.run(&[
+        "setup",
+        "codex",
+        "--base-dir",
+        temp_path("setup-codex-no-hook").to_str().expect("base"),
+        "--no-skill",
+        "--no-hook",
+        "--dry-run",
+    ]))
+    .expect("setup json");
+    assert_eq!(skipped["session_hook"]["status"], "skipped");
+
+    fs::remove_dir_all(base).ok();
+}
+
+#[test]
+fn setup_antigravity_wires_a_named_session_hook_beside_the_users_own() {
+    let repo = TestRepo::new("setup-antigravity-hook");
+    let base = temp_path("setup-antigravity-hook-base");
+    let hooks_path = base.join(".gemini/config/hooks.json");
+    fs::create_dir_all(base.join(".gemini/config")).expect("base dir");
+    let linter = serde_json::json!({
+        "enabled": true,
+        "PostToolUse": [{
+            "matcher": "run_command",
+            "hooks": [{"type": "command", "command": "./scripts/lint.sh", "timeout": 10}]
+        }]
+    });
+    fs::write(
+        &hooks_path,
+        serde_json::json!({"linter": linter}).to_string(),
+    )
+    .expect("seed hooks");
+    let setup = [
+        "setup",
+        "antigravity",
+        "--base-dir",
+        base.to_str().expect("base"),
+        "--no-skill",
+    ];
+    let current = format!(
+        "mem --read-only prime --skill-version {} --hook-output antigravity || printf ",
+        env!("CARGO_PKG_VERSION")
+    );
+
+    let planned: Value =
+        serde_json::from_str(&repo.run(&[&setup[..], &["--dry-run"]].concat())).expect("dry run");
+    assert_eq!(planned["session_hook"]["action"], "install", "{planned}");
+    assert_eq!(
+        read_json(&hooks_path),
+        serde_json::json!({"linter": linter})
+    );
+
+    let result: Value = serde_json::from_str(&repo.run(&setup)).expect("setup json");
+    assert_eq!(result["session_hook"]["status"], "installed", "{result}");
+    assert!(
+        result["session_hook"].get("next_step").is_none(),
+        "{result}"
+    );
+    let hooks = read_json(&hooks_path);
+    assert_eq!(hooks["linter"], linter);
+    let handlers = hooks["mnemark"]["SessionStart"]
+        .as_array()
+        .expect("handlers");
+    assert_eq!(handlers.len(), 1, "{hooks}");
+    assert_eq!(handlers[0]["type"], "command");
+    assert_eq!(handlers[0]["timeout"], 15);
+    // Antigravity names no status message for a handler.
+    assert!(handlers[0].get("statusMessage").is_none());
+    let command = handlers[0]["command"].as_str().expect("command");
+    assert!(command.starts_with(&current), "{command}");
+    let check = doctor_check(&repo, "antigravity", &base, "antigravity.session_hook");
+    assert_eq!(check["status"], "ok", "{check}");
+
+    let result: Value = serde_json::from_str(&repo.run(&setup)).expect("setup json");
+    assert_eq!(result["session_hook"]["status"], "already_present");
+
+    // The hook of another release is replaced where it stands.
+    let older = fs::read_to_string(&hooks_path)
+        .expect("hooks")
+        .replace(env!("CARGO_PKG_VERSION"), "0.1.0");
+    fs::write(&hooks_path, older).expect("write older hook");
+    let check = doctor_check(&repo, "antigravity", &base, "antigravity.session_hook");
+    assert_eq!(check["status"], "warn", "{check}");
+    assert!(
+        check["fix"]
+            .as_str()
+            .expect("fix")
+            .contains("mem setup antigravity")
+    );
+    let result: Value = serde_json::from_str(&repo.run(&setup)).expect("setup json");
+    assert_eq!(result["session_hook"]["status"], "upgraded", "{result}");
+    assert_eq!(result["session_hook"]["previous_version"], "0.1.0");
+    assert_eq!(read_json(&hooks_path), hooks);
+
+    // A file of another shape is left as it is, and so is the policy file.
+    fs::write(&hooks_path, r#"{"mnemark": ["not a hook"]}"#).expect("write odd hooks");
+    fs::remove_file(base.join(".gemini/GEMINI.md")).expect("remove policy");
+    let refused = repo.run_fail(&setup);
+    assert!(
+        refused.contains("mnemark is not a JSON object"),
+        "{refused}"
+    );
+    assert!(!base.join(".gemini/GEMINI.md").exists());
+
+    fs::remove_dir_all(base).ok();
+}
+
+/// Antigravity reads the stdout of a SessionStart hook as JSON, so the hook
+/// prints JSON when memory is unavailable too, and when `mem` is not there.
+#[cfg(unix)]
+#[test]
+fn antigravity_hook_prints_inject_steps_whatever_happens() {
+    let store = TestRuntimeStore::new("setup-hook-inject-steps");
+    store.run(&["init"]);
+    let base = temp_path("setup-hook-inject-steps-base");
+    fs::create_dir_all(&base).expect("base dir");
+    store.run(&[
+        "setup",
+        "antigravity",
+        "--base-dir",
+        base.to_str().expect("base"),
+        "--no-skill",
+    ]);
+    let command = read_json(&base.join(".gemini/config/hooks.json"))["mnemark"]["SessionStart"][0]
+        ["command"]
+        .as_str()
+        .expect("hook command")
+        .to_owned();
+    // The one system message that the hook injects, from a hook that exits 0.
+    let injected = |store: &TestRuntimeStore, script: &str| {
+        let output = store.shell(script);
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
+        let printed: Value = serde_json::from_str(&stdout)
+            .unwrap_or_else(|error| panic!("hook output is not JSON ({error}): {stdout}"));
+        let steps = printed["injectSteps"].as_array().expect("injectSteps");
+        assert_eq!(steps.len(), 1, "{printed}");
+        steps[0]["systemMessage"]["systemMessage"]
+            .as_str()
+            .expect("system message")
+            .to_owned()
+    };
+
+    let primed = injected(&store, &command);
+    assert!(primed.starts_with("=== mnemark context"), "{primed}");
+    assert!(primed.contains("-- protocol --"), "{primed}");
+
+    let current = format!("--skill-version {}", env!("CARGO_PKG_VERSION"));
+    let older_skill = injected(&store, &command.replace(&current, "--skill-version 0.0.1"));
+    assert!(
+        older_skill.starts_with("[mnemark unavailable: mnemark skill 0.0.1 is older than mem"),
+        "{older_skill}"
+    );
+    assert!(older_skill.contains("mem setup"), "{older_skill}");
+    assert!(
+        older_skill.ends_with("; continue without memory reads or writes]"),
+        "{older_skill}"
+    );
+
+    let no_store = TestRuntimeStore::new("setup-hook-inject-steps-no-store");
+    let missing = injected(&no_store, &command);
+    assert!(
+        missing.starts_with("[mnemark unavailable: no memory store at"),
+        "{missing}"
+    );
+    assert!(!no_store.home().join("memory.db").exists());
+
+    let absent = command.replacen("mem ", "mem-that-is-not-installed ", 1);
+    assert_eq!(
+        injected(&store, &absent),
+        "[mnemark unavailable: the mem command did not run; continue without memory reads or \
+         writes]"
+    );
 
     fs::remove_dir_all(base).ok();
 }

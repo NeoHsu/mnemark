@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::util::now;
 
-pub(crate) const SCHEMA_VERSION: i64 = 6;
+pub(crate) const SCHEMA_VERSION: i64 = 7;
 
 pub fn supported_schema_version() -> i64 {
     SCHEMA_VERSION
@@ -36,6 +36,7 @@ pub struct Memory {
     pub user_confirmed_at: Option<String>,
 }
 
+mod actor;
 mod ambiguity;
 mod changelog;
 mod introspection;
@@ -49,6 +50,8 @@ mod security;
 mod workflow_runs;
 
 // The items mem-cli uses are public; the rest serve only mem-core.
+pub(crate) use actor::trusted_actor;
+pub use actor::{MAX_ACTOR_LEN, session_actor, set_session_actor, validate_actor};
 pub(crate) use ambiguity::resolve_ambiguity_record;
 pub use ambiguity::{add_ambiguity_record, ambiguity_by_id, ambiguity_rows};
 pub(crate) use changelog::log_change;
@@ -356,6 +359,70 @@ mod tests {
              INSERT INTO changelog (uid, memory_id, action) VALUES ('u', 'm', 'save');",
         );
         assert!(duplicate.is_err(), "uid must stay unique");
+
+        migrate_schema(&conn).expect("migrate again");
+        assert!(!schema_compatibility_required(&conn).expect("check after repair"));
+    }
+
+    #[test]
+    fn migrates_v6_events_to_record_their_actor() {
+        let conn = initialized_conn();
+        log_change(&conn, "m", "save", None, Some("before"), "agent").expect("log before");
+        conn.execute_batch(
+            "ALTER TABLE changelog DROP COLUMN actor;
+             ALTER TABLE workflow_runs DROP COLUMN actor;
+             PRAGMA user_version = 6;",
+        )
+        .expect("create v6 layout");
+
+        migrate_schema(&conn).expect("migrate to v7");
+
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("schema version");
+        assert_eq!(version, SCHEMA_VERSION);
+        assert!(!schema_compatibility_required(&conn).expect("check v7"));
+        validate_store_schema_objects(&conn).expect("v7 objects are trusted");
+
+        set_session_actor(&conn, Some("codex")).expect("name the actor");
+        log_change(&conn, "m", "update", Some("before"), Some("after"), "agent")
+            .expect("log after");
+        log_workflow_run(&conn, "m", "success", None, "agent").expect("log run");
+        let actors = conn
+            .prepare("SELECT actor FROM changelog ORDER BY id")
+            .expect("prepare")
+            .query_map([], |row| row.get::<_, Option<String>>(0))
+            .expect("query")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("actors");
+        assert_eq!(actors, [None, Some("codex".to_string())]);
+        let run_actor: Option<String> = conn
+            .query_row("SELECT actor FROM workflow_runs", [], |row| row.get(0))
+            .expect("run actor");
+        assert_eq!(run_actor.as_deref(), Some("codex"));
+
+        // The migrated column refuses what a new store refuses.
+        for conn in [&conn, &initialized_conn()] {
+            for (table, columns) in [
+                ("changelog", "uid, memory_id, action"),
+                ("workflow_runs", "uid, memory_id, result"),
+            ] {
+                for actor in ["", "Codex", "-codex", "two words"] {
+                    let value = if table == "changelog" {
+                        "save"
+                    } else {
+                        "success"
+                    };
+                    let refused = conn.execute(
+                        &format!(
+                            "INSERT INTO {table} ({columns}, actor) VALUES ('x', 'm', ?1, ?2)"
+                        ),
+                        params![value, actor],
+                    );
+                    assert!(refused.is_err(), "{table} accepted the actor {actor:?}");
+                }
+            }
+        }
 
         migrate_schema(&conn).expect("migrate again");
         assert!(!schema_compatibility_required(&conn).expect("check after repair"));

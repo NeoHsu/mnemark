@@ -246,7 +246,7 @@ proptest! {
         let path = directory.path().join("damaged.db");
         fs::write(&path, &input).expect("write damaged store");
         if let Ok(source) = open_merge_source(&path, false) {
-            let _ = merge_store(&store(), source, MergeOptions::default());
+            let _ = merge_store(&store(), source, None, MergeOptions::default());
         }
     }
 }

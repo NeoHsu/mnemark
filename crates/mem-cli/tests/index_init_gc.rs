@@ -375,7 +375,7 @@ fn init_uses_embedded_schema_when_runtime_root_has_no_schema_file() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .expect("schema version");
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
 }
 
 #[test]
@@ -573,7 +573,7 @@ fn init_sets_schema_version_and_constraints() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .expect("schema version");
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
     let metadata_count: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'metadata'",
@@ -636,7 +636,7 @@ fn init_migrates_v1_database_and_allows_workflow_type() {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .expect("schema version");
-    assert_eq!(version, 6);
+    assert_eq!(version, 7);
     let legacy_count: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM memories WHERE name = 'legacy_ref'",

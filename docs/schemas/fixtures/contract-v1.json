@@ -26,7 +26,7 @@
     ]
   },
   "schemas": {
-    "store": 6,
+    "store": 7,
     "bundle": 2,
     "workflow": 1,
     "graph": 1,

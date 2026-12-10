@@ -7,13 +7,14 @@ mod transaction;
 mod versioned;
 
 use super::*;
-use hook::wire_claude_hook;
+use hook::wire_session_hook;
 use policy::install_policy;
 use skill::install_shared_skill;
 use transaction::SetupTransaction;
 
 pub(crate) use hook::{
-    HOOK_COMMAND, is_custom_prime_hook, is_legacy_hook_command, managed_hook_version,
+    hook_command, is_custom_prime_hook, is_legacy_hook_command, managed_hook_version,
+    session_hook_commands,
 };
 pub(crate) use platform::{PLATFORMS, PlatformSpec, SHARED_SKILLS_DIR, base_dir, platform_by_name};
 pub(crate) use policy::{
@@ -30,7 +31,7 @@ pub(crate) fn cmd_setup(command: SetupCommand) -> Result<()> {
         SetupCommand::ClaudeCode(args) => cmd_setup_platform("claude-code", args),
         SetupCommand::Codex(args) => cmd_setup_platform("codex", args),
         SetupCommand::Pi(args) => cmd_setup_platform("pi", args),
-        SetupCommand::GeminiCli(args) => cmd_setup_platform("gemini-cli", args),
+        SetupCommand::Antigravity(args) => cmd_setup_platform("antigravity", args),
         SetupCommand::Opencode(args) => cmd_setup_platform("opencode", args),
     }
 }
@@ -54,13 +55,15 @@ fn cmd_setup_list() -> Result<()> {
                     None => "unsupported"
                 },
                 "session_hook": platform
-                    .claude_settings
-                    .map(|path| base.join(path).display().to_string()),
-                "session_start": if platform.claude_settings.is_some() {
+                    .session_hook
+                    .as_ref()
+                    .map(|hook| base.join(hook.file).display().to_string()),
+                "session_start": if platform.session_hook.is_some() {
                     "hook"
                 } else {
                     "policy_prose (read-only prime with --skill-version)"
-                }
+                },
+                "actor_env": platform.session_env
             })
         })
         .collect::<Vec<_>>();
@@ -81,9 +84,8 @@ fn cmd_setup_platform(name: &str, args: SetupPlatformArgs) -> Result<()> {
         .shared_skills_dir
         .unwrap_or_else(|| base.join(SHARED_SKILLS_DIR))
         .join("mnemark");
-    let hook_path = (!args.no_hook)
-        .then(|| platform.claude_settings.map(|settings| base.join(settings)))
-        .flatten();
+    let session_hook = platform.session_hook.as_ref().filter(|_| !args.no_hook);
+    let hook_path = session_hook.map(|hook| base.join(hook.file));
 
     let transaction = if args.dry_run {
         None
@@ -114,8 +116,14 @@ fn cmd_setup_platform(name: &str, args: SetupPlatformArgs) -> Result<()> {
         };
         let hook = if args.no_hook {
             json!({"status": "skipped"})
-        } else if let Some(settings) = &hook_path {
-            wire_claude_hook(settings, args.dry_run)?
+        } else if let (Some(spec), Some(path)) = (session_hook, &hook_path) {
+            let mut wired = wire_session_hook(path, spec.format, args.dry_run)?;
+            if let Some(next_step) = spec.next_step
+                && wired["status"] != "already_present"
+            {
+                wired["next_step"] = json!(next_step);
+            }
+            wired
         } else {
             json!({
                 "status": "policy_prose",

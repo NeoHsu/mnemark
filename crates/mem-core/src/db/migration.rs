@@ -48,6 +48,7 @@ pub fn migrate_schema(conn: &Connection) -> Result<()> {
         repair_v5_compatibility(conn)?;
     }
     move_derived_state_out_v6(conn)?;
+    add_event_actor_v7(conn)?;
     // Setting user_version rewrites the database header even when the value
     // is unchanged, which dirties memory.db byte-wise on every command and
     // would turn each `mem sync` into a spurious commit. Only write on upgrade.
@@ -315,9 +316,38 @@ pub fn schema_compatibility_required(conn: &Connection) -> Result<bool> {
             return Ok(true);
         }
     }
+    for table in ACTOR_TABLES {
+        if !column_exists(conn, table, "actor")? {
+            return Ok(true);
+        }
+    }
     Ok(table_exists(conn, "graph_nodes")?
         || table_exists(conn, "graph_edges")?
         || revision_tracking_missing(conn)?)
+}
+
+/// Event tables that record the actor of each row.
+const ACTOR_TABLES: &[&str] = &["changelog", "workflow_runs"];
+
+/// The `actor` column as `schema/memory-schema.sql` declares it. The check
+/// accepts what `validate_actor` accepts.
+const ACTOR_COLUMN: &str = "actor TEXT CHECK (actor IS NULL OR (length(actor) BETWEEN 1 AND 64 \
+     AND actor GLOB '[a-z0-9]*' AND actor NOT GLOB '*[^a-z0-9._-]*'))";
+
+/// Schema v7: a changelog entry and a workflow run name their actor, the
+/// coding agent that wrote them. Rows from before have none. Idempotent, so
+/// it also repairs.
+fn add_event_actor_v7(conn: &Connection) -> Result<()> {
+    for table in ACTOR_TABLES {
+        if !column_exists(conn, table, "actor")? {
+            conn.execute(
+                &format!("ALTER TABLE {table} ADD COLUMN {ACTOR_COLUMN}"),
+                [],
+            )
+            .with_context(|| format!("add the actor column to {table}"))?;
+        }
+    }
+    Ok(())
 }
 
 /// Schema v6: the graph projection and the dirty flags of derived views leave

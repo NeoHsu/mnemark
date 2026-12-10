@@ -6,7 +6,14 @@
 //! written. [`merge_store`] runs inside the caller's transaction; the caller
 //! holds the store lock, keeps the graph projection fresh for endpoint
 //! resolution, and updates the derived views after the commit.
+//!
+//! Two stores that descend from one store, as two machines that sync through
+//! Git do, also have a [`MergeBase`]: the store as it was when they last
+//! agreed. With it a merge tells which side changed a memory, so a change or
+//! a deletion made on one side alone is applied instead of becoming a
+//! conflict or being undone. Without it every difference is a conflict.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -18,7 +25,7 @@ use crate::db::{
     validate_store_secrets,
 };
 use crate::error;
-use crate::graph::GraphSemanticMergeReport;
+use crate::graph::{GraphSemanticEdgeRow, GraphSemanticMergeReport, semantic_edges_by_id};
 
 mod ambiguities;
 mod events;
@@ -26,6 +33,8 @@ mod memory;
 mod report;
 mod sanitize;
 mod semantic;
+#[cfg(test)]
+mod tests;
 
 pub use memory::MemoryMergeState;
 pub use report::DurableEventMergeReport;
@@ -85,6 +94,46 @@ pub fn open_merge_source(path: &Path, allow_secret_redaction: bool) -> Result<Me
     })
 }
 
+/// The store that both sides of a merge descend from, as it was when they
+/// last agreed: for a Git sync, `memory.db` of the merge base commit.
+pub struct MergeBase {
+    /// Its memories by id. A memory keeps its id for as long as it exists,
+    /// so one id names the same memory in the base and on both sides.
+    pub(crate) memories: HashMap<String, Memory>,
+    /// Its semantic edges by id.
+    pub(crate) semantic_edges: HashMap<String, GraphSemanticEdgeRow>,
+}
+
+/// Read the base store at `path`. It must be a store of a schema this
+/// release reads and pass SQLite's quick check. Nothing of it is written
+/// anywhere, so it is not scanned for secrets.
+pub fn open_merge_base(path: &Path) -> Result<MergeBase> {
+    let conn = open_read_only_database(path)
+        .with_context(|| format!("open merge base {} read-only", path.display()))?;
+    let schema: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    let supported = supported_schema_version();
+    if !(1..=supported).contains(&schema) {
+        return Err(error::compatibility(format!(
+            "merge base schema v{schema} is unsupported; expected v1 through v{supported}"
+        )));
+    }
+    let quick_check: String = conn.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+    if quick_check != "ok" {
+        return Err(error::integrity(format!(
+            "merge base failed SQLite quick_check: {quick_check}"
+        )));
+    }
+    let memories = all_memories_compatible(&conn)?
+        .into_iter()
+        .map(|memory| (memory.id.clone(), memory))
+        .collect();
+    let semantic_edges = semantic_edges_by_id(&conn)?;
+    Ok(MergeBase {
+        memories,
+        semantic_edges,
+    })
+}
+
 /// How a merge treats what the other store brings.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MergeOptions {
@@ -103,12 +152,15 @@ pub struct StoreMerge {
 }
 
 /// Merge everything `source` holds into `conn`, inside the caller's
-/// transaction. Semantic edge endpoints resolve against the graph projection
-/// attached to `conn`; an edge whose endpoint does not resolve waits for
-/// review.
+/// transaction. With `base`, the store both sides descend from, a memory
+/// that only one side changed or deleted since then takes that side's state,
+/// and so does a semantic edge that only one side changed.
+/// Semantic edge endpoints resolve against the graph projection attached to
+/// `conn`; an edge whose endpoint does not resolve waits for review.
 pub fn merge_store(
     conn: &Connection,
     source: MergeSource,
+    base: Option<&MergeBase>,
     options: MergeOptions,
 ) -> Result<StoreMerge> {
     let MergeSource {
@@ -122,6 +174,7 @@ pub fn merge_store(
         &path,
         &store_key,
         incoming,
+        base,
         options.prefer_trusted,
         options.allow_secret_redaction,
     )?;
@@ -135,6 +188,7 @@ pub fn merge_store(
     let semantic_edges = crate::graph::merge_semantic_edges(
         conn,
         &theirs,
+        base.map(|base| &base.semantic_edges),
         &memories.memory_id_map,
         &ambiguity_id_map,
         &memories.review_memory_ids,

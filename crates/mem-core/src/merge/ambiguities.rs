@@ -43,8 +43,23 @@ pub(super) fn merge_ambiguities(
         let (incoming_id, uid, query, memory_ids, context, resolution, created_at, resolved_at) =
             row?;
         let uid = effective_event_uid(uid, incoming_store, "ambiguity", incoming_id);
+        let resolution =
+            sanitize_secret_field(&resolution, "ambiguity resolution", allow_secret_redaction)?;
         if let Some(local_id) = local_event_id(conn, "ambiguities", &uid)? {
             id_map.insert(incoming_id, local_id);
+            // An ambiguity only ever goes from pending to resolved, so one
+            // that the other store resolved is resolved here too.
+            if resolution != "pending" && resolution.len() <= 1_048_576 {
+                let resolved = conn.execute(
+                    "UPDATE ambiguities SET resolution = ?1, resolved_at = ?2
+                     WHERE id = ?3 AND resolution = 'pending'",
+                    params![resolution, resolved_at, local_id],
+                )?;
+                if resolved > 0 {
+                    report.ambiguities_resolved += 1;
+                    continue;
+                }
+            }
             report.ambiguities_identical += 1;
             continue;
         }
@@ -53,8 +68,6 @@ pub(super) fn merge_ambiguities(
             .as_deref()
             .map(|value| sanitize_secret_field(value, "ambiguity context", allow_secret_redaction))
             .transpose()?;
-        let resolution =
-            sanitize_secret_field(&resolution, "ambiguity resolution", allow_secret_redaction)?;
         if query.len() > 10_000
             || context
                 .as_deref()

@@ -32,7 +32,7 @@ fn contract_is_store_independent_and_versions_machine_interfaces() {
             .expect("known error codes")
             .contains(&serde_json::json!("index_stale_after_write"))
     );
-    assert_eq!(output["schemas"]["store"], 6);
+    assert_eq!(output["schemas"]["store"], 7);
     assert_eq!(output["schemas"]["bundle"], 2);
     assert_eq!(output["schemas"]["workflow"], 1);
     assert_eq!(output["schemas"]["graph"], 1);

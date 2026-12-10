@@ -5,7 +5,8 @@ pub(crate) fn cmd_history(app: &App, args: HistoryArgs) -> Result<()> {
     app.require_schema()?;
     let conn = app.read_conn()?;
     let mut sql = String::from(
-        "SELECT changelog.id, memory_id, action, old_content, new_content, source, changelog.created_at
+        "SELECT changelog.id, memory_id, action, old_content, new_content, source,
+                changelog.created_at, actor
          FROM changelog",
     );
     let mut clauses = Vec::new();
@@ -42,6 +43,7 @@ pub(crate) fn cmd_history(app: &App, args: HistoryArgs) -> Result<()> {
             "old_content": row.get::<_, Option<String>>(3)?,
             "new_content": row.get::<_, Option<String>>(4)?,
             "source": row.get::<_, Option<String>>(5)?,
+            "actor": row.get::<_, Option<String>>(7)?,
             "created_at": row.get::<_, String>(6)?,
         }))
     })?;

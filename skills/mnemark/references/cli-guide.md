@@ -46,7 +46,7 @@ mem setup list --help
 mem setup claude-code --help
 mem setup codex --help
 mem setup pi --help
-mem setup gemini-cli --help
+mem setup antigravity --help
 mem setup opencode --help
 mem history --help
 mem stats --help
@@ -155,7 +155,7 @@ mem setup claude-code --dry-run
 mem setup claude-code
 mem setup codex --dry-run
 mem setup pi --dry-run
-mem setup gemini-cli --dry-run
+mem setup antigravity --dry-run
 mem setup opencode --dry-run
 ```
 
@@ -359,6 +359,12 @@ unscannable files, and residual replacement backups. Git transports bytes;
 `mem merge` resolves divergent databases semantically. Unsafe pulls roll back
 to the pre-pull checkout. With no remote, sync records a local checkpoint and
 reports `local_only`.
+
+When both machines wrote, a change or removal that one alone made applies to
+both; a memory both changed keeps its local content and counts in
+`merge.conflicts`, so tell the user and run `mem ambiguity list --pending`.
+If sync fails on an artifact both machines changed or registered differently,
+report the names it lists; do not resolve the Git conflict yourself.
 
 This is memory-store synchronization, not generic Git sync.
 

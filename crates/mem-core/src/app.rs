@@ -112,6 +112,10 @@ pub struct App {
     pub store_source: StoreSource,
     /// Longest wait for a lock another process holds.
     pub lock_timeout: Duration,
+    /// The coding agent on whose behalf this process writes, recorded with
+    /// each changelog entry and workflow run. A name that is not a valid
+    /// actor fails the commands that write, and no others.
+    pub actor: Option<String>,
 }
 
 impl App {
@@ -138,6 +142,7 @@ impl App {
             config,
             store_source,
             lock_timeout: DEFAULT_LOCK_TIMEOUT,
+            actor: None,
         })
     }
 
@@ -370,6 +375,9 @@ impl App {
         let conn = Connection::open(&self.db_path)
             .with_context(|| format!("open {}", self.db_path.display()))?;
         conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
+        if let Some(actor) = self.actor.as_deref() {
+            crate::db::set_session_actor(&conn, Some(actor))?;
+        }
         Ok(conn)
     }
 }

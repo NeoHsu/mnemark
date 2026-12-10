@@ -26,16 +26,13 @@ pub(super) fn find(app: &App, conn: &Connection, args: WorkflowFindArgs) -> Resu
         .as_deref()
         .or_else(|| app.config.workflow_default_scope());
     let scope_filter = workflow_scope_filter(scope)?;
-    let mut workflows = all_workflows(conn, false)?;
-    workflow_core::retain_scope(&mut workflows, scope_filter.as_deref());
-    workflows.retain(|memory| workflow_core::matches_intent(memory, &args.intent));
-    workflows.sort_by_key(|workflow| {
-        std::cmp::Reverse(workflow_core::rank(
-            workflow,
-            &args.intent,
-            scope_filter.as_deref(),
-        ))
-    });
+    // Every workflow of the store goes in: the weight of an intent's word is
+    // measured against all of them, and the scope filter applies afterwards.
+    let mut workflows = workflow_core::find(
+        all_workflows(conn, false)?,
+        &args.intent,
+        scope_filter.as_deref(),
+    )?;
     workflows.truncate(limit);
     print_json_pretty(&workflows)
 }

@@ -1,14 +1,14 @@
 use super::super::*;
 use super::report::check;
 use crate::commands::setup::{
-    HOOK_COMMAND, POLICY_MARKER_V2, POLICY_MARKER_V3, POLICY_MARKER_V4, POLICY_MARKER_V5,
-    POLICY_MARKER_V6, POLICY_MARKER_V7, POLICY_MARKER_V8, PlatformSpec, RELEASE_VERSION,
-    has_current_policy, has_v4_policy, has_v5_policy, is_custom_prime_hook, is_legacy_hook_command,
-    managed_hook_version, other_release_policy_version, release_accepts, skill_files_current,
-    skill_link_points_to, v6_policy_version, v7_policy_version,
+    POLICY_MARKER_V2, POLICY_MARKER_V3, POLICY_MARKER_V4, POLICY_MARKER_V5, POLICY_MARKER_V6,
+    POLICY_MARKER_V7, POLICY_MARKER_V8, PlatformSpec, RELEASE_VERSION, has_current_policy,
+    has_v4_policy, has_v5_policy, hook_command, is_custom_prime_hook, is_legacy_hook_command,
+    managed_hook_version, other_release_policy_version, release_accepts, session_hook_commands,
+    skill_files_current, skill_link_points_to, v6_policy_version, v7_policy_version,
 };
 
-/// The mnemark SessionStart hook found in Claude Code settings.
+/// The mnemark SessionStart hook found in a platform's hooks file.
 enum SessionHook {
     Current,
     Legacy,
@@ -269,8 +269,10 @@ pub(super) fn check_platform(
         }
     }
 
-    if let Some(settings_rel) = platform.claude_settings {
-        let settings = base.join(settings_rel);
+    if let Some(spec) = &platform.session_hook {
+        let settings = base.join(spec.file);
+        let wanted = hook_command(spec.format);
+        let setup = format!("run `mem setup {}`", platform.name);
         let status = fs::read_to_string(&settings)
             .ok()
             .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
@@ -279,28 +281,15 @@ pub(super) fn check_platform(
                 let mut legacy = false;
                 let mut other_release = None;
                 let mut custom = false;
-                if let Some(entries) = root
-                    .pointer("/hooks/SessionStart")
-                    .and_then(Value::as_array)
-                {
-                    for entry in entries {
-                        let Some(hooks) = entry.get("hooks").and_then(Value::as_array) else {
-                            continue;
-                        };
-                        for hook in hooks {
-                            let Some(command) = hook.get("command").and_then(Value::as_str) else {
-                                continue;
-                            };
-                            if command == HOOK_COMMAND {
-                                current = true;
-                            } else if is_legacy_hook_command(command) {
-                                legacy = true;
-                            } else if let Some(version) = managed_hook_version(command) {
-                                other_release = Some(version.to_owned());
-                            } else if is_custom_prime_hook(command) {
-                                custom = true;
-                            }
-                        }
+                for command in session_hook_commands(&root, spec.format) {
+                    if command == wanted {
+                        current = true;
+                    } else if is_legacy_hook_command(command) {
+                        legacy = true;
+                    } else if let Some(version) = managed_hook_version(command) {
+                        other_release = Some(version.to_owned());
+                    } else if is_custom_prime_hook(command) {
+                        custom = true;
                     }
                 }
                 if current {
@@ -329,7 +318,7 @@ pub(super) fn check_platform(
                     "legacy SessionStart hook lacks the read-only prime gate in {}",
                     settings.display()
                 ),
-                Some("run `mem setup claude-code` to upgrade the hook"),
+                Some(&format!("{setup} to upgrade the hook")),
             )),
             Some(SessionHook::OtherRelease(version)) if release_accepts(&version) => {
                 checks.push(check(
@@ -350,7 +339,7 @@ pub(super) fn check_platform(
                     "SessionStart hook for mem {version}, not {RELEASE_VERSION}, in {}",
                     settings.display()
                 ),
-                Some("run `mem setup claude-code` to update the hook"),
+                Some(&format!("{setup} to update the hook")),
             )),
             Some(SessionHook::Custom) => checks.push(check(
                 format!("{prefix}.session_hook"),
@@ -362,15 +351,13 @@ pub(super) fn check_platform(
                 format!("{prefix}.session_hook"),
                 "warn",
                 format!("no mnemark SessionStart hook in {}", settings.display()),
-                Some("run `mem setup claude-code` to add the guarded mnemark prime hook"),
+                Some(&format!("{setup} to add the guarded mnemark prime hook")),
             )),
             None => checks.push(check(
                 format!("{prefix}.session_hook"),
                 "missing",
                 format!("{} missing or not valid JSON", settings.display()),
-                Some(&format!(
-                    "run `mem setup claude-code`; the hook command is `{HOOK_COMMAND}`"
-                )),
+                Some(&format!("{setup}; the hook command is `{wanted}`")),
             )),
         }
     }

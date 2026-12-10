@@ -5,6 +5,8 @@
 pub struct DurableEventMergeReport {
     pub ambiguities_imported: usize,
     pub ambiguities_identical: usize,
+    /// Ambiguities pending here that the other store had resolved.
+    pub ambiguities_resolved: usize,
     pub workflow_runs_imported: usize,
     pub workflow_runs_identical: usize,
     pub workflow_runs_unresolved: usize,

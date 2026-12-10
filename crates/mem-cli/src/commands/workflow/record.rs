@@ -45,6 +45,7 @@ pub(super) fn record(app: &App, conn: &Connection, args: WorkflowRecordArgs) -> 
         "id": workflow.id,
         "name": workflow.name,
         "result": args.result,
+        "actor": mem_core::db::session_actor(conn)?,
         "runs_total": runs,
         "failures_total": failures
     });

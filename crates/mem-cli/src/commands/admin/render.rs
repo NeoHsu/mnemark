@@ -9,12 +9,13 @@ pub(super) fn render_history_table(rows: &[Value]) -> String {
                 value_text(row, "action"),
                 truncate_text(&value_text(row, "memory_id"), 32),
                 value_text(row, "source"),
+                value_text(row, "actor"),
                 truncate_text(&value_text(row, "created_at"), 20),
             ]
         })
         .collect::<Vec<_>>();
     render_table(
-        &["id", "action", "memory_id", "source", "created"],
+        &["id", "action", "memory_id", "source", "actor", "created"],
         &table_rows,
     )
 }
@@ -29,6 +30,10 @@ pub(super) fn render_history_compact(rows: &[Value]) -> String {
             value_text(row, "memory_id"),
             value_text(row, "source")
         ));
+        let actor = value_text(row, "actor");
+        if !actor.is_empty() {
+            output.push_str(&format!(" actor={actor}"));
+        }
         output.push('\n');
         let old_content = value_text(row, "old_content");
         if !old_content.is_empty() {
@@ -50,6 +55,13 @@ pub(super) fn render_stats_table(report: &Value) -> String {
     append_count_rows(&mut rows, report, "by_type", "type");
     append_count_rows(&mut rows, report, "by_scope", "scope");
     append_count_rows(&mut rows, report, "by_confidence", "confidence");
+    append_count_rows(&mut rows, report, "writes_by_actor", "writes_by");
+    append_count_rows(
+        &mut rows,
+        report,
+        "workflow_runs_by_actor",
+        "workflow_runs_by",
+    );
     let mut output = render_table(&["metric", "value"], &rows);
 
     let top_rows = report
@@ -99,6 +111,14 @@ pub(super) fn render_stats_compact(report: &Value) -> String {
         count_map_text(report.get("by_confidence")).unwrap_or_else(|| "-".to_string())
     ));
     output.push('\n');
+    for key in ["writes_by_actor", "workflow_runs_by_actor"] {
+        output.push_str(&format!(
+            "{key}: {}\n",
+            count_map_text(report.get(key))
+                .filter(|counts| !counts.is_empty())
+                .unwrap_or_else(|| "-".to_string())
+        ));
+    }
     if let Some(rows) = report.get("top_accessed").and_then(Value::as_array)
         && !rows.is_empty()
     {

@@ -194,7 +194,7 @@ pub(crate) fn cmd_prime(app: &App, args: PrimeArgs, proposal_hint: Option<&str>)
             }
         };
         ensure_budget(&rendered, args.budget)?;
-        return print_text(rendered);
+        return print_context(args.hook_output, rendered);
     }
     app.require_schema()?;
     // A focused prime builds a stale graph projection in memory, so every
@@ -294,7 +294,16 @@ pub(crate) fn cmd_prime(app: &App, args: PrimeArgs, proposal_hint: Option<&str>)
     };
     let rendered = view.fit(budget, graph_limit)?;
     ensure_budget(&rendered, budget)?;
-    print_text(rendered)
+    print_context(args.hook_output, rendered)
+}
+
+/// Print the primed context: as it is, or as the output that the
+/// session-start hook of a platform has to print.
+fn print_context(hook_output: Option<HookOutput>, rendered: String) -> Result<()> {
+    match hook_output {
+        Some(platform) => print_text(format!("{}\n", platform.render(&rendered))),
+        None => print_text(rendered),
+    }
 }
 
 fn render_json(view: &PrimeView<'_>, layout: Layout) -> Result<String> {

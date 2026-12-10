@@ -126,6 +126,61 @@ fn workflow_find_normalizes_intent_tag_separators() {
 }
 
 #[test]
+fn workflow_find_fits_an_intent_by_its_words_without_the_search_index() {
+    let repo = TestRepo::new("workflow-find-words");
+    repo.run(&["init"]);
+    for (name, tags, content) in [
+        (
+            "tool_release",
+            r#"["workflow:tool-release"]"#,
+            "schema_version: 1\ngoal: Publish a version of the tool.\ntriggers:\n  - a version is due\nsteps:\n  - id: bump\n    check: the version is bumped\nstop_conditions:\n  - checks fail\n",
+        ),
+        (
+            "service_server_deploy",
+            r#"["workflow:service-deploy"]"#,
+            "schema_version: 1\ngoal: Deploy the service to the staging server.\ntriggers:\n  - a build is ready\nsteps:\n  - id: test\n    check: the unit test suite passes\nstop_conditions:\n  - checks fail\n",
+        ),
+    ] {
+        let saved = repo.run(&[
+            "save",
+            "--type",
+            "workflow",
+            "--name",
+            name,
+            "--tags",
+            tags,
+            "--content",
+            content,
+        ]);
+        assert!(saved.contains(r#""status":"saved""#), "{saved}");
+    }
+    let names = |intent: &str| {
+        let found: serde_json::Value =
+            serde_json::from_str(&repo.run(&["--read-only", "workflow", "find", intent]))
+                .expect("workflow find JSON");
+        found
+            .as_array()
+            .expect("workflow array")
+            .iter()
+            .map(|workflow| workflow["name"].as_str().expect("name").to_string())
+            .collect::<Vec<_>>()
+    };
+
+    // Neither intent occurs verbatim in a runbook.
+    assert_eq!(names("release the tool"), ["tool_release"]);
+    assert_eq!(
+        names("deploy service to the server"),
+        ["service_server_deploy"]
+    );
+    // A runbook whose steps mention tests is not a runbook for fixing one.
+    assert!(names("fix the failing unit test").is_empty());
+
+    // A find compares words itself and never reads the search index.
+    fs::remove_dir_all(repo.join("index")).expect("remove index");
+    assert_eq!(names("release the tool"), ["tool_release"]);
+}
+
+#[test]
 fn workflow_find_uses_store_config_defaults() {
     let repo = TestRepo::new("workflow-config-defaults");
     repo.run(&["init"]);

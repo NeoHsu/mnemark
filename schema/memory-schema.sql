@@ -42,7 +42,9 @@ CREATE TABLE IF NOT EXISTS changelog (
     old_content TEXT,
     new_content TEXT,
     source TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    -- The coding agent that wrote the row, such as 'codex'; NULL when unknown.
+    actor TEXT CHECK (actor IS NULL OR (length(actor) BETWEEN 1 AND 64 AND actor GLOB '[a-z0-9]*' AND actor NOT GLOB '*[^a-z0-9._-]*'))
 );
 
 CREATE TABLE IF NOT EXISTS workflow_runs (
@@ -52,7 +54,9 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     result TEXT NOT NULL CHECK (result IN ('success', 'failure')),
     note TEXT,
     source TEXT,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    -- The coding agent that wrote the row, such as 'codex'; NULL when unknown.
+    actor TEXT CHECK (actor IS NULL OR (length(actor) BETWEEN 1 AND 64 AND actor GLOB '[a-z0-9]*' AND actor NOT GLOB '*[^a-z0-9._-]*'))
 );
 
 CREATE TABLE IF NOT EXISTS metadata (

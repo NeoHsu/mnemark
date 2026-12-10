@@ -94,8 +94,9 @@ approved.
 
 ## Wire one coding agent
 
-Setup writes user-level policy and skill files; Claude Code setup may also edit
-its session hook. Preview one platform before applying it:
+Setup writes user-level policy and skill files; for Claude Code, Codex, and
+Antigravity it also adds a session-start hook. Preview one platform before
+applying it:
 
 ```bash
 mem setup list
@@ -108,17 +109,41 @@ Replace `pi` with one platform you actually use:
 
 - `claude-code`
 - `codex`
-- `gemini-cli`
+- `antigravity`
 - `opencode`
 
 Setup is idempotent. The shared skill is installed under
-`~/.agents/skills/mnemark`; supported platform skill directories use that copy
-directly or through a managed symlink. Gemini CLI and OpenCode receive policy
-prose but do not expose a supported skill directory.
+`~/.agents/skills/mnemark`. Pi and OpenCode read that directory themselves.
+Claude Code, Codex, and Antigravity read their own skill directory, where
+setup keeps a managed symlink to the shared copy. Every platform also receives
+the policy block in its instruction file.
+
+For Antigravity the link is `~/.gemini/config/skills/mnemark`, which its App,
+CLI (`agy`), and IDE read, and the policy block goes in `~/.gemini/GEMINI.md`.
+The Gemini CLI that came before it reads the same instruction file and finds
+the shared copy in `~/.agents/skills`, so `mem setup antigravity` wires it
+too. `mem setup gemini-cli`, the platform's name before 0.13, still works.
+
+The session-start hook runs the command that the policy names, so the context
+is there before the agent's first reply. `--no-hook` leaves it out, and the
+policy block then has the agent run the command itself, as it does on Pi and
+OpenCode.
+
+| Platform | Hooks file | What the hook prints |
+| --- | --- | --- |
+| Claude Code | `~/.claude/settings.json` | the context as text |
+| Codex | `~/.codex/hooks.json` | the context as text |
+| Antigravity | `~/.gemini/config/hooks.json`, as the hook named `mnemark` | JSON `injectSteps` with one system message |
+
+Codex skips a hook until you trust it: after `mem setup codex` adds or changes
+the hook, run `/hooks` in Codex and trust it. Until then the policy block
+still has the agent run the command. For Antigravity, the hook command ends in
+`--hook-output antigravity`, which prints the context, or the reason there is
+none, in the JSON that Antigravity reads, and exits 0 either way.
 
 After upgrading `mem`, rerun setup for every platform you wired. It replaces
 the skill and the policy block with those of the new release and updates the
-version that the Claude Code hook pins. Until then, agents keep the previous
+version that the session hook pins. Until then, agents keep the previous
 wiring, which the session gate accepts back to the contract floor (see
 [Agent skill lockstep](compatibility.md#agent-skill-lockstep)); with wiring
 from before the floor, the gate reports the older skill and agents continue
@@ -128,7 +153,7 @@ without memory. A release that changes the store schema also needs
 
 The installed policy has the agent run one command before its first reply in
 a session, and again when the conversation continues from a summary, unless a
-delimited context block was already injected. The Claude Code hook runs the
+delimited context block was already injected. The session hook runs the
 same command:
 
 ```bash
@@ -163,6 +188,15 @@ mem sync
 A normal sync creates a local checkpoint and fetches only when a remote exists.
 Pass `--push` only after reviewing the dry-run result. An agent asks for your
 approval of that result first, even when you asked for the push.
+
+When two machines both wrote to the store since they last synced, sync merges
+them by meaning. A memory that one machine alone changed, retired, or removed
+ends up that way on both, and so does an artifact that one machine alone
+registered or removed. A memory that both machines changed differently keeps
+its local content and waits in `mem ambiguity list --pending`. Sync stops,
+leaving the store as it was before the fetch, when both machines changed one
+artifact file or gave one artifact name to different files; make the two agree
+on one machine, sync it, and run the sync again on the other.
 
 ## Manual skill installation
 

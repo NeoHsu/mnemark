@@ -14,11 +14,19 @@ const GITIGNORE_LINES: &[&str] = &[
     ".bundle-replace-backup-*",
 ];
 
+/// Files that sync merges by meaning when Git reports them conflicted.
+const DATABASE_FILE: &str = "memory.db";
+const MANIFEST_FILE: &str = "manifest.toml";
+
 /// Sync model: git moves bytes, `mem merge` resolves meaning. A concurrent
 /// remote change to memory.db always conflicts in git (binary file); the
 /// conflict is resolved by keeping the local db and semantically merging the
-/// remote copy through the same merge logic as `mem merge`, so same-name
-/// conflicts end up as ambiguity records instead of clobbered rows.
+/// remote copy through the same merge logic as `mem merge`. The merge base
+/// commit holds the store as both machines last had it, so a memory that one
+/// machine alone changed or removed since then takes that machine's state,
+/// and only one that both changed ends up as an ambiguity record. A
+/// conflicted manifest.toml, which two machines that each registered an
+/// artifact produce, is merged entry by entry in the same way.
 ///
 /// Locking: the store lock is held around each local step and released while
 /// git talks to the remote, so a slow or unreachable remote never keeps other
@@ -208,7 +216,8 @@ fn integrate_fetched(app: &App, args: &SyncArgs, branch: &str) -> Result<Integra
         if behind > 0 {
             pulled = true;
             if !git_ok(root, &["merge", "--no-edit", &remote_ref])? {
-                merge_report = resolve_db_conflict(app, root, &remote_ref, args.redact_secrets)?;
+                merge_report =
+                    resolve_merge_conflicts(app, root, &remote_ref, args.redact_secrets)?;
             }
         }
     }
@@ -257,7 +266,10 @@ fn remote_is_configured(root: &Path, remote: &str) -> bool {
     git_capture(root, &["remote", "get-url", remote]).is_ok()
 }
 
-fn resolve_db_conflict(
+/// Finish a merge that Git stopped on. Sync resolves a conflict in
+/// `memory.db` and in `manifest.toml`; a conflict in any other file, such as
+/// an artifact that both machines changed, aborts the merge.
+fn resolve_merge_conflicts(
     app: &App,
     root: &Path,
     remote_ref: &str,
@@ -265,11 +277,17 @@ fn resolve_db_conflict(
 ) -> Result<Value> {
     let conflicted = git_capture(root, &["diff", "--name-only", "--diff-filter=U"])?;
     let files: Vec<&str> = conflicted.lines().filter(|line| !line.is_empty()).collect();
-    if files.iter().any(|file| *file != "memory.db") {
+    let unresolvable: Vec<&str> = files
+        .iter()
+        .copied()
+        .filter(|file| !matches!(*file, DATABASE_FILE | MANIFEST_FILE))
+        .collect();
+    if !unresolvable.is_empty() {
         git_run(root, &["merge", "--abort"])?;
         bail!(
-            "merge conflicts beyond memory.db ({}); resolve them manually in {} and rerun",
-            files.join(", "),
+            "merge conflicts that sync does not resolve ({}); both stores changed them. \
+             Resolve them manually in {} and rerun",
+            unresolvable.join(", "),
             root.display()
         );
     }
@@ -281,23 +299,44 @@ fn resolve_db_conflict(
         );
     }
 
-    let theirs_path = root.join(".mem-sync-theirs.db");
-    let theirs_bytes = git_capture_bytes(root, &["show", &format!("{remote_ref}:memory.db")])?;
-    atomic_write(&theirs_path, &theirs_bytes).context("write remote memory.db snapshot")?;
-    git_run(root, &["checkout", "--ours", "memory.db"])?;
-    git_run(root, &["add", "memory.db"])?;
-
-    let report = merge_database(app, &theirs_path, false, allow_secret_redaction);
-    remove_temporary_database(&theirs_path);
-    let report = match report {
+    let base_commit = merge_base_commit(root, remote_ref);
+    let merged = (|| -> std::result::Result<Value, (&'static str, anyhow::Error)> {
+        // The manifest comes first: the database merge reads it to resolve
+        // semantic edges that end at an artifact.
+        let manifest = if files.contains(&MANIFEST_FILE) {
+            Some(
+                merge_conflicted_manifest(root, remote_ref, base_commit.as_deref().ok())
+                    .map_err(|error| ("artifact manifest merge", error))?,
+            )
+        } else {
+            None
+        };
+        let mut report = if files.contains(&DATABASE_FILE) {
+            merge_conflicted_database(
+                app,
+                root,
+                remote_ref,
+                base_commit.as_deref(),
+                allow_secret_redaction,
+            )
+            .map_err(|error| ("semantic database merge", error))?
+        } else {
+            json!({"status": "merged"})
+        };
+        if let Some(manifest) = manifest {
+            report["artifact_manifest"] = manifest;
+        }
+        Ok(report)
+    })();
+    let report = match merged {
         Ok(report) => report,
-        Err(error) => {
+        Err((step, error)) => {
             if let Err(abort_error) = git_run(root, &["merge", "--abort"]) {
                 return Err(error).context(format!(
-                    "semantic database merge failed and git merge abort also failed: {abort_error:#}"
+                    "{step} failed and git merge abort also failed: {abort_error:#}"
                 ));
             }
-            return Err(error).context("semantic database merge failed; git merge was aborted");
+            return Err(error).context(format!("{step} failed; git merge was aborted"));
         }
     };
     checkpoint_database(app, "after semantic conflict merge")?;
@@ -305,6 +344,124 @@ fn resolve_db_conflict(
     git_run(root, &["add", "-A"])?;
     git_run(root, &["commit", "--no-edit"])?;
     Ok(report)
+}
+
+/// The one commit that `HEAD` and `remote_ref` both descend from, or why
+/// there is none to compare with.
+fn merge_base_commit(root: &Path, remote_ref: &str) -> std::result::Result<String, String> {
+    let output = git_capture(root, &["merge-base", "--all", "HEAD", remote_ref])
+        .map_err(|_| "the two histories share no commit".to_string())?;
+    let commits: Vec<&str> = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    match commits.as_slice() {
+        [commit] => Ok(commit.to_string()),
+        [] => Err("the two histories share no commit".to_string()),
+        _ => Err("the two histories share more than one merge base".to_string()),
+    }
+}
+
+/// The bytes of `file` as `revision` holds it, or `None` when it holds none.
+fn file_at_revision(root: &Path, revision: &str, file: &str) -> Result<Option<Vec<u8>>> {
+    let object = format!("{revision}:{file}");
+    if !git_ok(root, &["cat-file", "-e", &object])? {
+        return Ok(None);
+    }
+    git_capture_bytes(root, &["show", &object]).map(Some)
+}
+
+/// Keep the local `memory.db` and merge the fetched one into it, with the
+/// merge base's `memory.db` to tell which side changed what. Without a
+/// usable base the merge treats every difference as a conflict, and the
+/// report says why under `merge_base_unavailable`.
+fn merge_conflicted_database(
+    app: &App,
+    root: &Path,
+    remote_ref: &str,
+    base_commit: std::result::Result<&str, &String>,
+    allow_secret_redaction: bool,
+) -> Result<Value> {
+    let base = base_commit
+        .map_err(Clone::clone)
+        .and_then(|commit| merge_base_store(root, commit));
+
+    let theirs_path = root.join(".mem-sync-theirs.db");
+    let theirs_bytes =
+        git_capture_bytes(root, &["show", &format!("{remote_ref}:{DATABASE_FILE}")])?;
+    atomic_write(&theirs_path, &theirs_bytes).context("write remote memory.db snapshot")?;
+    git_run(root, &["checkout", "--ours", DATABASE_FILE])?;
+    git_run(root, &["add", DATABASE_FILE])?;
+
+    let report = merge_database(
+        app,
+        &theirs_path,
+        base.as_ref().ok(),
+        false,
+        allow_secret_redaction,
+    );
+    remove_temporary_database(&theirs_path);
+    let mut report = report?;
+    if let Err(reason) = base {
+        report["merge_base_unavailable"] = json!(reason);
+    }
+    Ok(report)
+}
+
+/// The store as the merge base commit holds it, or why it cannot be read.
+fn merge_base_store(
+    root: &Path,
+    commit: &str,
+) -> std::result::Result<mem_core::merge::MergeBase, String> {
+    let describe = |error: anyhow::Error| format!("{error:#}");
+    let Some(bytes) = file_at_revision(root, commit, DATABASE_FILE).map_err(describe)? else {
+        return Err("the merge base commit holds no memory.db".to_string());
+    };
+    let path = root.join(".mem-sync-base.db");
+    atomic_write(&path, &bytes)
+        .context("write merge base memory.db snapshot")
+        .map_err(describe)?;
+    let base = mem_core::merge::open_merge_base(&path).map_err(describe);
+    remove_temporary_database(&path);
+    base
+}
+
+/// Merge the manifests of both sides entry by entry and stage the result.
+/// The files the entries name are Git's to merge: two machines that each
+/// registered an artifact added different files.
+fn merge_conflicted_manifest(
+    root: &Path,
+    remote_ref: &str,
+    base_commit: Option<&str>,
+) -> Result<Value> {
+    use mem_core::artifact::ArtifactManifest;
+
+    let manifest_at = |revision: &str| -> Result<Option<ArtifactManifest>> {
+        let Some(bytes) = file_at_revision(root, revision, MANIFEST_FILE)? else {
+            return Ok(None);
+        };
+        let text = String::from_utf8(bytes)
+            .with_context(|| format!("{MANIFEST_FILE} at {revision} is not UTF-8"))?;
+        ArtifactManifest::parse(&text, &format!("{MANIFEST_FILE} at {revision}")).map(Some)
+    };
+    let ours = manifest_at("HEAD")?.unwrap_or_else(ArtifactManifest::empty);
+    let theirs = manifest_at(remote_ref)?.unwrap_or_else(ArtifactManifest::empty);
+    // A base manifest that does not parse decides nothing: the merge then
+    // keeps what either side registered.
+    let base = base_commit.and_then(|commit| manifest_at(commit).ok().flatten());
+
+    let (merged, changes) =
+        ArtifactManifest::merge(base.as_ref(), &ours, &theirs).map_err(|conflicts| {
+            mem_core::error::conflict(format!(
+                "both stores registered or changed these artifacts differently: {}. \
+                 Make them agree on one machine with `mem artifact`, sync it, and rerun",
+                conflicts.join(", ")
+            ))
+        })?;
+    merged.save(root)?;
+    git_run(root, &["add", MANIFEST_FILE])?;
+    Ok(serde_json::to_value(changes)?)
 }
 
 fn remove_temporary_database(path: &Path) {
@@ -340,6 +497,9 @@ fn validate_pulled_store(app: &App) -> Result<()> {
     }
     mem_core::db::validate_store_schema_objects(&conn)?;
     drop(conn);
+    // A text merge of two manifests can leave one that no command can read.
+    mem_core::artifact::ArtifactManifest::load(&app.root)
+        .context("pulled manifest.toml is not a valid artifact manifest")?;
     validate_sync_secrets(app)?;
     memory_index::refresh(&app.conn()?, &app.index_path)
         .context("rebuild the search index after the pull")?;

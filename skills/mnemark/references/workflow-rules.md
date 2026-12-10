@@ -9,11 +9,13 @@ Scaffold new workflow memories with `mem workflow new <name>` instead of writing
 The session gate in `SKILL.md` (or the session-start hook that runs it) already loads feedback, preference, and project context; run it if it has not run. Then look up runbooks for the task intent:
 
 ```bash
-mem --read-only query "<task intent>" --scope auto --type workflow
 mem --read-only workflow find "<task intent>" --scope auto
+mem --read-only query "<task intent>" --scope auto --type workflow
 ```
 
-If multiple workflows match, prefer project-scoped records, then high confidence, then exact `workflow:*` or `intent:*` tag matches. If the match is still ambiguous, ask the user and record the ambiguity.
+`workflow find` takes the intent in your own words, such as `release mnemark`, and returns the runbooks that fit it, best fit first: those tagged `intent:*` or `workflow:*` with it, those that hold it verbatim, and those that hold most of its words, a word in the name, description, or tags counting more than one in the steps. `[]` means no runbook fits; the query then ranks whatever shares a word with the intent, which is rarely the runbook for the task.
+
+If multiple workflows fit equally well, prefer project-scoped records, then high confidence, then exact `workflow:*` or `intent:*` tag matches. If the match is still ambiguous, ask the user and record the ambiguity.
 
 ## Execution
 

@@ -14,7 +14,7 @@ CI/release                        index/
 ```
 
 `memory.db` is the runtime source of truth for an individual knowledge store,
-but it is not tracked in this project. Schema-v6 stores reject unexpected
+but it is not tracked in this project. Stores since schema v6 reject unexpected
 application tables, views, or trigger definitions; do not extend the runtime
 database with ad hoc DDL. Keep real memory databases in a private data repo, a
 local `MNEMARK_HOME`, or a `knowledge_home` configured in
@@ -180,7 +180,7 @@ from, is rebuildable local state.
 | Artifact add/update/remove | `manifest.toml` and artifact files | None; the graph projection reads as stale | None |
 | `init` | New store and schema | New Tantivy index and permission hardening | None |
 | `migrate --dry-run` | None | Compatibility report only | None |
-| `migrate` | Backup plus transactional schema write; schema v6 also compacts `memory.db` | Replaces a pre-v6 index layout and rebuilds a stale search index | None |
+| `migrate` | Backup plus transactional schema write; the step to schema v6 also compacts `memory.db` | Replaces a pre-v6 index layout and rebuilds a stale search index | None |
 | `setup list`, `setup <platform> --dry-run` | None | None | None |
 | `setup <platform>` | None | Atomically replaced user-level policy/skill/hook files and transactional rollback across setup targets | None |
 | `workflow new` | None | Requested YAML scaffold file; no store required | None |
@@ -226,6 +226,36 @@ store while it is read. Copy the store while no `mem` process has it open; the
 last connection to close checkpoints and removes `memory.db-wal`.
 
 ### Operator proposal hint
+
+## Which agent wrote
+
+Every changelog entry and workflow run records its `actor`: the coding agent
+that ran the `mem` command, such as `codex`. `source` says how far to trust a
+write (`agent` or `manual`); the actor says which program made it, and grants
+nothing. `mem` reads the actor from the environment, so no agent has to pass
+it:
+
+| Agent | Variable it sets for the commands it runs | Actor |
+| --- | --- | --- |
+| Claude Code | `CLAUDECODE` | `claude-code` |
+| Codex | `CODEX_THREAD_ID` | `codex` |
+| Pi | `PI_CODING_AGENT` | `pi` |
+
+`MNEMARK_ACTOR` names the actor outright and wins over the table: set it for
+Antigravity, OpenCode, a script, or any agent that the table does not know. A
+name is 1 to 64 lowercase letters, digits, `.`, `_`, or `-`, starting with a
+letter or a digit; any other name fails the commands that write. An empty
+`MNEMARK_ACTOR` records no actor, and so do the variables of two agents at
+once, as when one agent starts another, because nothing tells which of them
+ran the command.
+
+`mem config show` reports the `actor` that a write would record, and
+`mem setup list` the variable of each platform as `actor_env`. The actor
+appears in `mem history`, in the answer of `mem workflow record`, in the
+`recent_history` and `workflow_runs` (`last_actor`) of `mem retro`, and in
+`mem stats` as `writes_by_actor` and `workflow_runs_by_actor`, where
+`(unknown)` counts the events with none. Sync, merge, and bundles carry it
+with the event. Events written before schema v7 have none.
 
 An operator who serves a store read-only can tell agents how to propose changes
 instead, by setting `MNEMARK_PROPOSAL_HINT` in the agents' environment:

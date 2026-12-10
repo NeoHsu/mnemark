@@ -689,6 +689,321 @@ fn sync_aborts_git_merge_when_semantic_database_merge_is_rejected() {
     fs::remove_dir_all(bare).ok();
 }
 
+/// Two machines that share one store through a bare remote: machine A
+/// holds `seed`'s memories and has pushed them, and machine B is a clone.
+/// The first value is the remote, for the caller to remove.
+fn two_synced_machines(
+    name: &str,
+    seed: &[(&str, &str)],
+) -> (std::path::PathBuf, TestRuntimeStore, TestRuntimeStore) {
+    let bare = temp_path(&format!("{name}-bare"));
+    fs::create_dir_all(&bare).expect("bare dir");
+    git(&bare, &["init", "--bare", "-b", "main"]);
+    let bare_url = bare.to_str().expect("bare path").to_string();
+
+    let store_a = TestRuntimeStore::new(&format!("{name}-a"));
+    store_a.run(&["init"]);
+    git_init_store(store_a.home());
+    git(store_a.home(), &["remote", "add", "origin", &bare_url]);
+    for (memory, content) in seed {
+        store_a.run(&["save", "--name", memory, "--content", content, "--force"]);
+    }
+    store_a.run(&["sync", "--push"]);
+
+    let store_b = TestRuntimeStore::new(&format!("{name}-b"));
+    fs::remove_dir_all(store_b.home()).expect("clear clone target");
+    git(
+        store_b.home().parent().expect("parent"),
+        &[
+            "clone",
+            &bare_url,
+            store_b.home().to_str().expect("home path"),
+        ],
+    );
+    git(store_b.home(), &["config", "user.email", "b@example.com"]);
+    git(store_b.home(), &["config", "user.name", "Test B"]);
+    git(store_b.home(), &["config", "commit.gpgsign", "false"]);
+    (bare, store_a, store_b)
+}
+
+fn sync_json(store: &TestRuntimeStore, args: &[&str]) -> serde_json::Value {
+    serde_json::from_str(&store.run(args)).expect("sync json")
+}
+
+/// The names of the active memories that `store` holds.
+fn memory_names(store: &TestRuntimeStore) -> Vec<String> {
+    let rows: serde_json::Value =
+        serde_json::from_str(&store.run(&["query", "--no-touch", "--limit", "100"]))
+            .expect("query json");
+    let mut names = rows
+        .as_array()
+        .expect("query rows")
+        .iter()
+        .map(|row| row["name"].as_str().expect("name").to_string())
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+fn memory_content(store: &TestRuntimeStore, name: &str) -> String {
+    let rows: serde_json::Value =
+        serde_json::from_str(&store.run(&["show", name])).expect("show json");
+    rows[0]["content"].as_str().expect("content").to_string()
+}
+
+#[test]
+fn sync_applies_what_one_machine_alone_changed_or_removed() {
+    let (bare, store_a, store_b) = two_synced_machines(
+        "sync-three-way",
+        &[
+            ("updated_on_a", "Deploys go out on Fridays."),
+            ("removed_on_a", "The staging host is alpha."),
+            ("removed_on_b", "The staging host is beta."),
+            ("untouched", "Nobody changes this one."),
+        ],
+    );
+
+    // A corrects one memory and removes another; B removes a third and
+    // writes a new one. Neither machine touches what the other changed.
+    store_a.run(&[
+        "update",
+        "updated_on_a",
+        "--content",
+        "Deploys go out on Mondays.",
+    ]);
+    store_a.run(&["delete", "removed_on_a", "--hard"]);
+    store_a.run(&["sync", "--push"]);
+    store_b.run(&["delete", "removed_on_b", "--hard"]);
+    store_b.run(&[
+        "save",
+        "--name",
+        "written_on_b",
+        "--content",
+        "Rollbacks need a second reviewer.",
+        "--force",
+    ]);
+
+    let report = sync_json(&store_b, &["sync", "--push"]);
+    let merge = &report["merge"];
+    assert_eq!(merge["status"], "merged", "report: {report}");
+    assert_eq!(merge["conflicts"], 0, "report: {report}");
+    assert_eq!(
+        merge["three_way"],
+        serde_json::json!({
+            "remote_changes_applied": 1,
+            "local_changes_kept": 0,
+            "remote_deletions_applied": 1,
+            "local_deletions_kept": 1
+        }),
+        "report: {report}"
+    );
+    assert!(merge.get("merge_base_unavailable").is_none(), "{report}");
+    assert!(!store_b.home().join(".mem-sync-base.db").exists());
+    assert!(!store_b.home().join(".mem-sync-theirs.db").exists());
+
+    // B took A's correction and A's removal, and kept its own removal.
+    let expected = ["untouched", "updated_on_a", "written_on_b"];
+    assert_eq!(memory_names(&store_b), expected);
+    assert_eq!(
+        memory_content(&store_b, "updated_on_a"),
+        "Deploys go out on Mondays."
+    );
+    let pending: serde_json::Value =
+        serde_json::from_str(&store_b.run(&["ambiguity", "list"])).expect("ambiguity json");
+    assert_eq!(pending.as_array().expect("ambiguities").len(), 0);
+    // The search index follows the merge.
+    let found = store_b.run(&["query", "Mondays", "--no-touch"]);
+    assert!(found.contains("updated_on_a"), "query: {found}");
+    let found = store_b.run(&["query", "staging host", "--no-touch"]);
+    assert!(!found.contains("removed_on_"), "query: {found}");
+
+    // A ends with the same memories: what B removed does not come back, and
+    // A's correction is not undone.
+    let report = sync_json(&store_a, &["sync"]);
+    assert_eq!(report["pulled"], true, "report: {report}");
+    assert_eq!(memory_names(&store_a), expected);
+    assert_eq!(
+        memory_content(&store_a, "updated_on_a"),
+        "Deploys go out on Mondays."
+    );
+
+    fs::remove_dir_all(bare).ok();
+}
+
+#[test]
+fn sync_leaves_a_memory_that_both_machines_changed_for_review() {
+    let (bare, store_a, store_b) = two_synced_machines(
+        "sync-both-changed",
+        &[("deploy_day", "Deploys go out on Fridays.")],
+    );
+
+    store_a.run(&[
+        "update",
+        "deploy_day",
+        "--content",
+        "Deploys go out on Mondays.",
+    ]);
+    store_a.run(&["sync", "--push"]);
+    store_b.run(&[
+        "update",
+        "deploy_day",
+        "--content",
+        "Deploys go out on Wednesdays.",
+    ]);
+
+    let report = sync_json(&store_b, &["sync"]);
+    assert_eq!(report["merge"]["conflicts"], 1, "report: {report}");
+    assert_eq!(
+        report["merge"]["three_way"]["remote_changes_applied"], 0,
+        "report: {report}"
+    );
+    assert_eq!(
+        memory_content(&store_b, "deploy_day"),
+        "Deploys go out on Wednesdays."
+    );
+    let pending: serde_json::Value =
+        serde_json::from_str(&store_b.run(&["ambiguity", "list"])).expect("ambiguity json");
+    assert_eq!(pending.as_array().expect("ambiguities").len(), 1);
+
+    fs::remove_dir_all(bare).ok();
+}
+
+fn add_script(store: &TestRuntimeStore, name: &str, body: &str) {
+    let relative = format!("artifacts/scripts/{name}.sh");
+    let path = store.home().join(&relative);
+    fs::create_dir_all(path.parent().expect("scripts dir")).expect("scripts dir");
+    fs::write(&path, body).expect("write script");
+    #[cfg(unix)]
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod script");
+    store.run(&[
+        "artifact",
+        "add",
+        &relative,
+        "--kind",
+        "script",
+        "--executable",
+    ]);
+}
+
+fn artifact_names(store: &TestRuntimeStore) -> Vec<String> {
+    let rows: serde_json::Value =
+        serde_json::from_str(&store.run(&["artifact", "list"])).expect("artifact list json");
+    rows.as_array()
+        .expect("artifact rows")
+        .iter()
+        .map(|row| row["name"].as_str().expect("name").to_string())
+        .collect()
+}
+
+#[test]
+fn sync_merges_artifacts_that_two_machines_each_registered() {
+    let (bare, store_a, store_b) =
+        two_synced_machines("sync-manifest", &[("baseline", "A shared baseline.")]);
+    add_script(&store_a, "shared", "#!/bin/sh\necho shared\n");
+    store_a.run(&["sync", "--push"]);
+    store_b.run(&["sync"]);
+
+    // Each machine registers a script of its own, and A drops the shared one.
+    add_script(&store_a, "from-a", "#!/bin/sh\necho a\n");
+    store_a.run(&["artifact", "remove", "scripts.shared", "--delete-file"]);
+    store_a.run(&["sync", "--push"]);
+    add_script(&store_b, "from-b", "#!/bin/sh\necho b\n");
+
+    let report = sync_json(&store_b, &["sync", "--push"]);
+    assert_eq!(
+        report["merge"]["artifact_manifest"],
+        serde_json::json!({
+            "added": ["scripts.from-a"],
+            "updated": [],
+            "removed": ["scripts.shared"]
+        }),
+        "report: {report}"
+    );
+    let expected = ["scripts.from-a", "scripts.from-b"];
+    assert_eq!(artifact_names(&store_b), expected);
+    let checked: serde_json::Value =
+        serde_json::from_str(&store_b.run(&["artifact", "check"])).expect("check json");
+    assert_eq!(checked["status"], "ok", "check: {checked}");
+    assert!(!store_b.home().join("artifacts/scripts/shared.sh").exists());
+
+    store_a.run(&["sync"]);
+    assert_eq!(artifact_names(&store_a), expected);
+    let checked: serde_json::Value =
+        serde_json::from_str(&store_a.run(&["artifact", "check"])).expect("check json");
+    assert_eq!(checked["status"], "ok", "check: {checked}");
+
+    fs::remove_dir_all(bare).ok();
+}
+
+#[test]
+fn sync_stops_when_two_machines_registered_one_artifact_differently() {
+    // Each machine gives the name `scripts.report` to a file of its own.
+    let register = |store: &TestRuntimeStore, file: &str| {
+        let relative = format!("artifacts/scripts/{file}.sh");
+        fs::create_dir_all(store.home().join("artifacts/scripts")).expect("scripts dir");
+        fs::write(store.home().join(&relative), format!("echo {file}\n")).expect("write script");
+        store.run(&[
+            "artifact", "add", &relative, "--kind", "script", "--name", "report",
+        ]);
+    };
+    let (bare, store_a, store_b) = two_synced_machines(
+        "sync-manifest-conflict",
+        &[("baseline", "A shared baseline.")],
+    );
+    register(&store_a, "report-a");
+    store_a.run(&["sync", "--push"]);
+    register(&store_b, "report-b");
+
+    let error = store_b.run_fail(&["sync"]);
+
+    assert!(
+        error.contains("artifact manifest merge failed; git merge was aborted"),
+        "error: {error}"
+    );
+    assert!(
+        error.contains("registered or changed these artifacts differently: scripts.report"),
+        "error: {error}"
+    );
+    // B is as it was before the fetch, with its own registration committed.
+    assert!(!store_b.home().join(".git/MERGE_HEAD").exists());
+    assert!(git(store_b.home(), &["status", "--porcelain"]).is_empty());
+    let shown: serde_json::Value =
+        serde_json::from_str(&store_b.run(&["artifact", "show", "report"])).expect("show json");
+    assert_eq!(shown["path"], "artifacts/scripts/report-b.sh");
+
+    fs::remove_dir_all(bare).ok();
+}
+
+#[test]
+fn sync_stops_when_two_machines_changed_one_artifact_file() {
+    let (bare, store_a, store_b) = two_synced_machines(
+        "sync-artifact-file-conflict",
+        &[("baseline", "A shared baseline.")],
+    );
+    add_script(&store_a, "report", "#!/bin/sh\necho from a\n");
+    store_a.run(&["sync", "--push"]);
+    add_script(&store_b, "report", "#!/bin/sh\necho from b\n");
+
+    let error = store_b.run_fail(&["sync"]);
+
+    assert!(
+        error.contains("merge conflicts that sync does not resolve"),
+        "error: {error}"
+    );
+    assert!(
+        error.contains("artifacts/scripts/report.sh"),
+        "error: {error}"
+    );
+    assert!(!store_b.home().join(".git/MERGE_HEAD").exists());
+    assert_eq!(
+        fs::read_to_string(store_b.home().join("artifacts/scripts/report.sh")).expect("script"),
+        "#!/bin/sh\necho from b\n"
+    );
+    assert_eq!(artifact_names(&store_b), ["scripts.report"]);
+
+    fs::remove_dir_all(bare).ok();
+}
+
 #[test]
 fn sync_pushes_and_semantically_merges_remote_changes() {
     let bare = temp_path("sync-remote-bare");

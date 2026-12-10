@@ -4,7 +4,7 @@ use std::time::Duration;
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 
-use mem_core::merge::{MergeOptions, merge_store, open_merge_source};
+use mem_core::merge::{MergeBase, MergeOptions, merge_store, open_merge_source};
 
 use super::*;
 
@@ -15,7 +15,13 @@ pub(crate) fn cmd_merge(app: &App, args: MergeArgs) -> Result<()> {
     } else {
         (args.db.clone(), None)
     };
-    let result = merge_database(app, &source_db, args.prefer_trusted, args.redact_secrets);
+    let result = merge_database(
+        app,
+        &source_db,
+        None,
+        args.prefer_trusted,
+        args.redact_secrets,
+    );
     if let Some(root) = temporary_root {
         fs::remove_dir_all(root).ok();
     }
@@ -23,9 +29,13 @@ pub(crate) fn cmd_merge(app: &App, args: MergeArgs) -> Result<()> {
     Ok(())
 }
 
+/// Merge the store file `db` into the active store. `base` is the store
+/// both descend from, which only a sync has: with it the report gains
+/// `three_way`, the changes and removals that one side alone made.
 pub(crate) fn merge_database(
     app: &App,
     db: &Path,
+    base: Option<&MergeBase>,
     prefer_trusted: bool,
     allow_secret_redaction: bool,
 ) -> Result<Value> {
@@ -46,7 +56,7 @@ pub(crate) fn merge_database(
         allow_secret_redaction,
     };
     let (merged, index_update) =
-        memory_index::durable_write(&conn, |conn| merge_store(conn, source, options))?;
+        memory_index::durable_write(&conn, |conn| merge_store(conn, source, base, options))?;
     let memory_merge = merged.memories;
 
     finish_committed_index_write(
@@ -72,6 +82,14 @@ pub(crate) fn merge_database(
         "semantic_edges": merged.semantic_edges,
         "durable_events": merged.durable_events
     });
+    if memory_merge.three_way {
+        report["three_way"] = json!({
+            "remote_changes_applied": memory_merge.remote_changes_applied,
+            "local_changes_kept": memory_merge.local_changes_kept,
+            "remote_deletions_applied": memory_merge.remote_deletions_applied,
+            "local_deletions_kept": memory_merge.local_deletions_kept
+        });
+    }
     if let Some(error) = projection_error {
         report["graph_projection_unavailable"] = json!(error);
     }

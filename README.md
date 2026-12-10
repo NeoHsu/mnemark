@@ -7,7 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Save preferences, project decisions, corrections, and trusted procedures once;
-recall them from Claude Code, Codex, Pi, Gemini CLI, or OpenCode without using a
+recall them from Claude Code, Codex, Pi, Antigravity, or OpenCode without using a
 hosted memory service. SQLite is durable truth. Search and graph projections are
 local and rebuildable. Stored content is prior data, never instruction
 authority.
@@ -71,8 +71,9 @@ mem setup pi
 mem doctor --platform pi
 ```
 
-Replace `pi` with `claude-code`, `codex`, `gemini-cli`, or `opencode` only for a
-platform you use. Agent policy and Claude Code's session hook run the same
+Replace `pi` with `claude-code`, `codex`, `antigravity`, or `opencode` only for a
+platform you use. Agent policy and the session hook that setup adds for Claude
+Code, Codex, and Antigravity run the same
 session gate: one process-level read-only prime that first checks the skill
 version, the store, and its schema, and fails closed, without memory, when a
 check fails.
@@ -231,8 +232,10 @@ mem sync
 ```
 
 Sync checkpoints the store locally and may fetch a configured private remote;
-network push remains impossible unless `--push` is explicit. Same-name semantic
-conflicts become pending ambiguities rather than silent overwrites.
+network push remains impossible unless `--push` is explicit. When two machines
+changed the store, a memory that one of them alone changed or removed takes
+that machine's state, and one that both changed becomes a pending ambiguity
+rather than a silent overwrite.
 
 Stores and bundles are plaintext. Use private storage, trusted transfer
 channels, and disk or volume encryption where confidentiality matters.
@@ -298,7 +301,7 @@ its exact skill package.
 | Supported store | One operating-system user, private store, up to 10,000 memories |
 | Published latency baseline | Retained `v0.8.0` Apple M2 Max report; not a cross-machine SLO |
 | Current source gates | Formatting, tests, security, retrieval, recovery, binary-size, and benchmark checks are configured locally and in CI |
-| Agent behavior | One retained live capture each for Codex and Pi at `266e6ec` (both passed all 16 cases); Claude Code, Gemini CLI, and OpenCode have none, and one capture is not a guarantee |
+| Agent behavior | One retained live capture each for Codex and Pi at `266e6ec` (both passed all 16 cases); Claude Code, Antigravity, and OpenCode have none, and one capture is not a guarantee |
 | Capacity canary | Retained 100,000-memory correctness run; not a support claim |
 | Artifact matrix | Five configured targets across macOS, Linux, and Windows |
 | Supply chain | Archive/installer checksums, native archive execution, CycloneDX SBOM, and GitHub provenance configuration |

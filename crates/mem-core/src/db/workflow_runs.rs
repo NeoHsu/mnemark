@@ -10,10 +10,19 @@ pub fn log_workflow_run(
     source: &str,
 ) -> Result<i64> {
     let uid = new_event_uid(conn, "workflow-run")?;
+    let actor = session_actor(conn)?;
     conn.execute(
-        "INSERT INTO workflow_runs (uid, memory_id, result, note, source, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        rusqlite::params![uid, memory_id, result, note, source, crate::util::now()],
+        "INSERT INTO workflow_runs (uid, memory_id, result, note, source, actor, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        rusqlite::params![
+            uid,
+            memory_id,
+            result,
+            note,
+            source,
+            actor,
+            crate::util::now()
+        ],
     )
     .context("insert workflow run")?;
     Ok(conn.last_insert_rowid())
@@ -41,7 +50,10 @@ pub fn workflow_run_stats(conn: &Connection, limit: usize) -> Result<Vec<serde_j
                     MAX(r.created_at) AS last_run_at,
                     (SELECT r2.result FROM workflow_runs r2
                      WHERE r2.memory_id = r.memory_id
-                     ORDER BY r2.created_at DESC, r2.id DESC LIMIT 1) AS last_result
+                     ORDER BY r2.created_at DESC, r2.id DESC LIMIT 1) AS last_result,
+                    (SELECT r2.actor FROM workflow_runs r2
+                     WHERE r2.memory_id = r.memory_id
+                     ORDER BY r2.created_at DESC, r2.id DESC LIMIT 1) AS last_actor
              FROM workflow_runs r
              LEFT JOIN memories m ON m.id = r.memory_id
              GROUP BY r.memory_id

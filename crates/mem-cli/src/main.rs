@@ -4,6 +4,7 @@ use anyhow::Result;
 use clap::{Parser, error::ErrorKind};
 use serde_json::json;
 
+mod actor;
 mod args;
 mod cli_error;
 mod command_effect;
@@ -52,9 +53,25 @@ fn main() -> ExitCode {
         }
     };
     let json_errors = cli.json_errors;
+    let hook_output = match &cli.command {
+        Command::Prime(args) => args.hook_output,
+        _ => None,
+    };
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) if is_broken_pipe(&error) => ExitCode::SUCCESS,
+        // A session-start hook that prints JSON has to print it whatever
+        // happened, and the model reads the reason only from there.
+        Err(error) if hook_output.is_some() => {
+            let message = safe_error_message(format!("{error:#}"));
+            let unavailable = format!(
+                "[mnemark unavailable: {message}; continue without memory reads or writes]"
+            );
+            if let Some(platform) = hook_output {
+                let _ = print_text(format!("{}\n", platform.render(&unavailable)));
+            }
+            ExitCode::SUCCESS
+        }
         Err(error) => {
             let structured = error.downcast_ref::<StructuredCommandError>();
             let core = error.downcast_ref::<MnemarkError>();
@@ -164,6 +181,7 @@ fn run(cli: Cli) -> Result<()> {
     // --home or MNEMARK_HOME.
     let mut app = App::discover_runtime_with_home(cli.home.as_deref())?;
     app.lock_timeout = std::time::Duration::from_secs(cli.lock_timeout);
+    app.actor = actor::resolve();
     let effect = CommandEffect::classify(&command);
     if policy.enforced && effect.mutates() {
         return Err(read_only_violation_error(

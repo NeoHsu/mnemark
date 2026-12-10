@@ -69,9 +69,12 @@ pub(crate) enum SetupCommand {
     Codex(SetupPlatformArgs),
     #[command(about = "Wire mnemark into pi: policy and shared Agent Skill")]
     Pi(SetupPlatformArgs),
-    #[command(about = "Wire mnemark into Gemini CLI: policy block")]
-    GeminiCli(SetupPlatformArgs),
-    #[command(about = "Wire mnemark into opencode: policy block")]
+    #[command(
+        about = "Wire mnemark into Antigravity: policy and shared skill link",
+        alias = "gemini-cli"
+    )]
+    Antigravity(SetupPlatformArgs),
+    #[command(about = "Wire mnemark into opencode: policy and shared Agent Skill")]
     Opencode(SetupPlatformArgs),
 }
 
@@ -146,6 +149,14 @@ pub(crate) struct PrimeArgs {
         help = "Gate a session: fail unless mem accepts this skill version and the store is ready"
     )]
     pub(crate) skill_version: Option<String>,
+    #[arg(
+        long,
+        value_enum,
+        value_name = "PLATFORM",
+        conflicts_with = "format",
+        help = "Print the context, or the reason there is none, as this platform's session-start hook output, and exit 0"
+    )]
+    pub(crate) hook_output: Option<HookOutput>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -154,11 +165,30 @@ pub(crate) enum PrimeFormat {
     Json,
 }
 
+/// A platform whose session-start hook prints JSON and not plain text.
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum HookOutput {
+    Antigravity,
+}
+
+impl HookOutput {
+    /// `text` as the hook's whole output: for Antigravity, one system
+    /// message among the `injectSteps` of a SessionStart hook.
+    pub(crate) fn render(self, text: &str) -> String {
+        match self {
+            Self::Antigravity => serde_json::json!({
+                "injectSteps": [{"systemMessage": {"systemMessage": text}}]
+            })
+            .to_string(),
+        }
+    }
+}
+
 #[derive(Args)]
 pub(crate) struct DoctorArgs {
     #[arg(
         long,
-        help = "Only check one platform: claude-code, codex, pi, gemini-cli, or opencode"
+        help = "Only check one platform: claude-code, codex, pi, antigravity, or opencode"
     )]
     pub(crate) platform: Option<String>,
     #[arg(

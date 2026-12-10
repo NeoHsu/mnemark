@@ -33,7 +33,7 @@ mod validation;
 
 pub use ingest::ingest_semantic_edges;
 use ingest::validate_concept_node_id;
-pub use merge::merge_semantic_edges;
+pub use merge::{merge_semantic_edges, semantic_edges_by_id};
 pub(super) use projection::materialize_semantic_edges;
 pub use review::{review_semantic_edges, set_semantic_edge_status};
 use validation::{EdgeFields, lower_trust, requires_review, unattested_manual};

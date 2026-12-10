@@ -23,7 +23,8 @@ pub use query::{
     candidates, explain, export_json, query_neighborhood, resolve_query_start_nodes, shortest_path,
 };
 pub use semantic::{
-    ingest_semantic_edges, merge_semantic_edges, review_semantic_edges, set_semantic_edge_status,
+    ingest_semantic_edges, merge_semantic_edges, review_semantic_edges, semantic_edges_by_id,
+    set_semantic_edge_status,
 };
 pub use store::stats;
 

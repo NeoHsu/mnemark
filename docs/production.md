@@ -126,7 +126,7 @@ scripts/recovery-drill.sh
 
 4. If required, retain the reported backup and run `mem migrate` after approval.
 5. Rerun `mem setup <platform>` for every wired agent so that its skill, policy
-   block, and Claude Code hook pin the new version.
+   block, and session hook pin the new version.
 6. Run `mem doctor`, `mem audit`, a representative query, focused prime when
    graph context is used, and `mem artifact check`.
 7. On failure, stop writes. Restore the pre-upgrade bundle or migration backup

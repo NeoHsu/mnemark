@@ -6,10 +6,26 @@ All notable changes to mnemark are documented here.
 
 ### 0.13.0 — Upgrade steps
 
-0.13.0 needs no migration, and agents wired by 0.12.0 keep working. To give
-them the skill that finds and captures shared helpers and the shorter policy
-block, rerun `mem setup <platform>` for each agent platform you wired; it
-replaces the v7 policy block with v8.
+0.13.0 migrates the store to schema v7, which 0.12 rejects. On each machine
+that uses the store, after installing 0.13.0:
+
+1. Preview the migration with `mem migrate --dry-run`, then run
+   `mem migrate`, which backs up `memory.db` first and reports where. The
+   migration adds one column to two tables and rewrites no row. Until it
+   runs, the session gate reports the store as older than `mem` and agents
+   continue without memory.
+2. Rerun `mem setup <platform>` for each agent platform you wired. Agents
+   wired by 0.12.0 keep working without it, but setup gives them the skill
+   that finds and captures shared helpers, replaces the v7 policy block with
+   the shorter v8, and adds the session-start hook for Codex and Antigravity.
+   After `mem setup codex`, run `/hooks` in Codex and trust the hook.
+3. Run `mem doctor` to confirm the store and the wiring.
+
+For a store that syncs through Git, install 0.13.0 on every machine that
+syncs it before any of them migrates: a machine still on 0.12.0 rejects the
+schema v7 store that a pull brings. Such a machine also merges as before: it
+can bring back a memory that another machine removed, undo another machine's
+correction, and stop on two machines' artifacts.
 
 ### 0.13.0 — Added
 
@@ -55,9 +71,52 @@ replaces the v7 policy block with v8.
   current directory, and lists each problem under `script_warnings`. A problem
   never fails the record, so a script that moved or a checkout of the wrong
   repository shows up without a separate validation.
+- The `merge` report of a `mem sync` that merged two machines' changes adds
+  `three_way` with `remote_changes_applied`, `local_changes_kept`,
+  `remote_deletions_applied`, and `local_deletions_kept`;
+  `artifact_manifest` with the names of the artifacts `added`, `updated`, and
+  `removed` when `manifest.toml` was merged; and `merge_base_unavailable`
+  with the reason when sync found no store both machines descend from and
+  merged without one. `semantic_edges` adds `remote_changes_applied` and
+  `local_changes_kept`, and `durable_events` adds `ambiguities_resolved`, in
+  `mem merge` reports too.
+
+- Every changelog entry and workflow run records its `actor`, the coding
+  agent that ran the `mem` command (ADR 0012, schema v7). `mem` reads it from
+  the environment, so no agent passes it: `CLAUDECODE` means `claude-code`,
+  `CODEX_THREAD_ID` means `codex`, and `PI_CODING_AGENT` means `pi`.
+  `MNEMARK_ACTOR` names the actor outright, for Antigravity, OpenCode, a
+  script, or any other agent; an empty value records none, and a name that is
+  not 1 to 64 lowercase letters, digits, `.`, `_`, or `-` fails the commands
+  that write. The actor is identity, not trust: `source` and every rule that
+  reads it are unchanged. `mem history` shows the actor in every format,
+  `mem workflow record` answers with it, `mem retro` adds it to
+  `recent_history` and as `last_actor` to `workflow_runs`, `mem config show`
+  reports the `actor` that a write would record, and `mem setup list` reports
+  each platform's variable as `actor_env`. Sync and merge carry the actor
+  with its event; events from before the migration have none.
+- `mem stats` reports `writes_by_actor` and `workflow_runs_by_actor`: how
+  many changelog entries and workflow runs each agent wrote, with those that
+  record no actor under `(unknown)`.
+- `mem setup codex` adds a SessionStart hook to `~/.codex/hooks.json`, and
+  `mem setup antigravity` adds one, named `mnemark`, to
+  `~/.gemini/config/hooks.json`. Both run the session gate that the policy
+  block names, so the context is in place before the first reply, and both
+  keep the other hooks in the file. `mem doctor --platform` checks them as
+  it checks the Claude Code hook, and `--no-hook` leaves them out. Codex
+  skips a hook until it is trusted, so setup's answer carries a `next_step`:
+  run `/hooks` in Codex and trust it. Until then, and on Pi and OpenCode, the
+  policy block has the agent run the gate itself.
+- `mem prime --hook-output antigravity` prints the context as the JSON that
+  an Antigravity SessionStart hook has to print, one system message among
+  `injectSteps`. When prime fails, it prints the reason the same way and
+  exits 0, so the model reads why memory is unavailable.
 
 ### 0.13.0 — Changed
 
+- `mem stats` lists under `top_accessed` only the memories with a recorded
+  access. Only `mem query --touch` records one, so the list used to name ten
+  memories with a count of zero.
 - `mem setup` now writes policy version 8, about a third shorter than v7, in
   the block that every session of every wired agent loads (ADR 0011). It
   keeps what an agent needs before it loads the skill and the approvals that
@@ -73,6 +132,23 @@ replaces the v7 policy block with v8.
   v7 block of 0.12 as accepted. In live captures on Codex and Pi, agents
   handled the 17 agent-behavior cases the same way with v8 as with v7, except
   that they offered to sync after a save instead of running a sync dry run.
+- The `gemini-cli` platform is now `antigravity`: `mem setup antigravity`,
+  `mem doctor --platform antigravity`, and `antigravity.*` check ids, which
+  were `gemini-cli.*`. `mem setup gemini-cli` and `--platform gemini-cli`
+  still work. Setup links `~/.gemini/config/skills/mnemark`, the user skill
+  directory of the Antigravity App, CLI, and IDE, to the shared copy, as it
+  does for Claude Code and Codex, and still writes the policy block to
+  `~/.gemini/GEMINI.md`. The Gemini CLI that came before Antigravity reads
+  that file and the shared copy in `~/.agents/skills`, so the same wiring
+  serves it. Before, setup reported `skill.status: "unsupported"` and the
+  guide said the platform had no skill directory. Antigravity's documentation
+  does not say whether it follows a linked skill directory.
+- `mem setup opencode` now treats `~/.agents/skills/mnemark` as OpenCode's
+  skill, as `mem setup pi` does for Pi: OpenCode reads `~/.agents/skills`
+  itself. Setup reports `skill.platform.status: "shared"` where it reported
+  `skill.status: "unsupported"`, `mem setup list` shows `skill_mode:
+  "shared"`, and `mem doctor --platform opencode` adds the `opencode.skill`
+  check.
 - A rejected secret-like value now says to pass `--redact-secrets` only when
   the user approves redaction, and `source=manual requires --user-confirmed`
   adds that the flag goes only on a write the user explicitly confirmed. The
@@ -95,6 +171,42 @@ replaces the v7 policy block with v8.
 
 ### 0.13.0 — Fixed
 
+- Fixed `mem sync` undoing what one machine had changed when two machines
+  both wrote to the store (ADR 0004, amended). A memory that machine A
+  corrected reached machine B as a conflict: B kept the old content, recorded
+  an ambiguity, and pushed, so A's next sync put the old content back on A. A
+  memory that A removed with `mem delete --hard` or `mem gc` stayed on B and
+  came back to A the same way, and a semantic edge that A reviewed gained a
+  second, pending copy on B. Sync now also reads `memory.db` of the Git merge
+  base, the store as both machines last had it. A memory or a semantic edge
+  that one machine alone changed, retired, or removed takes that machine's
+  state on the other; a change is kept over a removal or a retirement; an
+  ambiguity that one machine resolved is resolved on the other; and only a
+  memory that both machines changed differently becomes an ambiguity. A
+  removal therefore now reaches every machine that had not changed the
+  memory. `mem merge <db>` and `mem bundle import --merge` compare two stores
+  without a base and behave as before.
+- Fixed `mem sync` failing with `merge conflicts beyond memory.db
+  (manifest.toml)` after two machines each registered an artifact. Sync now
+  merges the two manifests by artifact name: an artifact that one machine
+  alone registered, changed, or removed ends up that way on both. It still
+  stops, with the store as it was before the fetch, when both machines
+  changed one artifact file or registered one name differently, and the
+  error, now `merge conflicts that sync does not resolve (...)` or `artifact
+  manifest merge failed`, names the files or artifacts. A pulled
+  `manifest.toml` that does not parse is rejected like any other unsafe pull.
+- Fixed `mem workflow find` returning nothing for an intent of several words
+  unless a runbook held the whole phrase verbatim: `release mnemark` found no
+  runbook named `mnemark_release`, though the primed protocol tells every
+  session to run `mem workflow find "<intent>"` before a recurring task. A
+  workflow now also fits when it holds at least three fifths of the intent's
+  words by weight. A word weighs more the fewer workflows hold it, and a word
+  found only in a runbook's content, not in its name, description, or tags,
+  counts for 0.7 of its weight, so a runbook whose steps mention tests does
+  not fit `fix the failing unit test`. Results come best fit first; among
+  equal fits, project scope, confidence, and tag and name matches decide as
+  before. An intent that matched before matches as before, and the find still
+  reads SQLite only.
 - Fixed `mem prime` showing `>-` for a workflow whose `goal` is a YAML block
   scalar, such as `goal: >-`, and showing the quotes of a quoted goal. Prime
   now reads the goal from the runbook's YAML or JSON, so a workflow stored as

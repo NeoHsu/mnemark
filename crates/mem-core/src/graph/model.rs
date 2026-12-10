@@ -245,6 +245,11 @@ pub struct GraphSemanticMergeReport {
     pub identical: usize,
     pub conflicts: usize,
     pub trusted_updates: usize,
+    /// Edges that only the other store changed since the base, updated here
+    /// to its state. Counted only by a merge that has a base.
+    pub remote_changes_applied: usize,
+    /// Edges that only this store changed since the base, left as they are.
+    pub local_changes_kept: usize,
     pub rejected_lower_trust: usize,
     pub unattested_manual_downgraded: usize,
     pub unresolved_endpoints: usize,
@@ -267,7 +272,10 @@ pub struct GraphMergeRejection {
 
 impl GraphSemanticMergeReport {
     pub fn changed(&self) -> bool {
-        self.imported > 0 || self.trusted_updates > 0 || self.conflicts > 0
+        self.imported > 0
+            || self.trusted_updates > 0
+            || self.conflicts > 0
+            || self.remote_changes_applied > 0
     }
 }
 

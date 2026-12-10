@@ -17,7 +17,7 @@ pub struct ArtifactManifest {
     pub artifacts: BTreeMap<String, BTreeMap<String, ArtifactRecord>>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ArtifactRecord {
     pub path: String,
     pub kind: ArtifactKind,
@@ -58,6 +58,31 @@ pub enum ArtifactKind {
     Template,
     Snippet,
     Reference,
+}
+
+impl ArtifactRecord {
+    /// Whether two records register the same artifact: all but the times
+    /// they were written, which differ when two machines register one file.
+    fn registers_the_same(&self, other: &Self) -> bool {
+        let timeless = |record: &Self| Self {
+            created_at: None,
+            updated_at: None,
+            ..record.clone()
+        };
+        timeless(self) == timeless(other)
+    }
+}
+
+/// What merging another store's manifest into this one changed here, by
+/// artifact name.
+#[derive(Debug, Default, Clone, Serialize, PartialEq, Eq)]
+pub struct ManifestMerge {
+    /// Registered by the other store alone.
+    pub added: Vec<String>,
+    /// Changed by the other store alone.
+    pub updated: Vec<String>,
+    /// Removed by the other store, and unchanged here.
+    pub removed: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -109,13 +134,93 @@ impl ArtifactManifest {
         }
         let content =
             fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-        let manifest: Self = toml::from_str(&content).map_err(|source| {
-            error::integrity(format!(
-                "parse artifact manifest {}: {source}",
-                path.display()
-            ))
-        })?;
-        Ok(Some(manifest))
+        Self::parse(&content, &path.display().to_string()).map(Some)
+    }
+
+    /// Read a manifest from `content`. `origin` names where the text came
+    /// from in the error for one that does not parse.
+    pub fn parse(content: &str, origin: &str) -> Result<Self> {
+        toml::from_str(content).map_err(|source| {
+            error::integrity(format!("parse artifact manifest {origin}: {source}"))
+        })
+    }
+
+    /// Merge `theirs` into `ours`, entry by entry. `base` is the manifest
+    /// both descend from, when there is one. An artifact that one side alone
+    /// registered, changed, or removed since the base ends up as that side
+    /// has it; one that a side changed stays when the other removed it. The
+    /// error names the artifacts that both sides registered or changed in
+    /// different ways, which no rule here decides.
+    pub fn merge(
+        base: Option<&Self>,
+        ours: &Self,
+        theirs: &Self,
+    ) -> std::result::Result<(Self, ManifestMerge), Vec<String>> {
+        let record = |manifest: &Self, group: &str, name: &str| {
+            manifest
+                .artifacts
+                .get(group)
+                .and_then(|records| records.get(name))
+                .cloned()
+        };
+        let keys = ours
+            .artifacts
+            .iter()
+            .chain(&theirs.artifacts)
+            .flat_map(|(group, records)| records.keys().map(move |name| (group, name)))
+            .collect::<std::collections::BTreeSet<_>>();
+
+        let mut merged = Self {
+            version: ours.version.max(theirs.version),
+            artifacts: BTreeMap::new(),
+        };
+        let mut changes = ManifestMerge::default();
+        let mut conflicts = Vec::new();
+        for (group, name) in keys {
+            let full_name = format!("{group}.{name}");
+            let before = base.and_then(|base| record(base, group, name));
+            let unchanged = |side: &ArtifactRecord| {
+                before
+                    .as_ref()
+                    .is_some_and(|before| side.registers_the_same(before))
+            };
+            let kept = match (record(ours, group, name), record(theirs, group, name)) {
+                (Some(mine), Some(other)) if mine.registers_the_same(&other) => Some(mine),
+                (Some(mine), Some(other)) if unchanged(&mine) => {
+                    changes.updated.push(full_name);
+                    Some(other)
+                }
+                (Some(mine), Some(other)) => {
+                    if !unchanged(&other) {
+                        conflicts.push(full_name);
+                    }
+                    Some(mine)
+                }
+                (Some(mine), None) if unchanged(&mine) => {
+                    changes.removed.push(full_name);
+                    None
+                }
+                (Some(mine), None) => Some(mine),
+                (None, Some(other)) if unchanged(&other) => None,
+                (None, Some(other)) => {
+                    changes.added.push(full_name);
+                    Some(other)
+                }
+                (None, None) => None,
+            };
+            if let Some(kept) = kept {
+                merged
+                    .artifacts
+                    .entry(group.clone())
+                    .or_default()
+                    .insert(name.clone(), kept);
+            }
+        }
+        if conflicts.is_empty() {
+            Ok((merged, changes))
+        } else {
+            Err(conflicts)
+        }
     }
 
     pub fn load_or_default(root: &Path) -> Result<Self> {
@@ -200,6 +305,132 @@ executable = true
         assert_eq!(entry.name, "scripts.ci-triage");
         assert_eq!(entry.record.kind, ArtifactKind::Script);
         assert_eq!(entry.record.origin, None);
+    }
+
+    fn record(path: &str, checksum_digit: char) -> ArtifactRecord {
+        ArtifactRecord {
+            path: path.to_string(),
+            kind: ArtifactKind::Script,
+            scope: "global".to_string(),
+            checksum: format!("sha256:{}", checksum_digit.to_string().repeat(64)),
+            description: None,
+            executable: Some(true),
+            tags: None,
+            created_at: None,
+            updated_at: None,
+            origin: None,
+        }
+    }
+
+    fn manifest(scripts: &[(&str, ArtifactRecord)]) -> ArtifactManifest {
+        let mut manifest = ArtifactManifest::empty();
+        for (name, record) in scripts {
+            manifest
+                .artifacts
+                .entry("scripts".to_string())
+                .or_default()
+                .insert(name.to_string(), record.clone());
+        }
+        manifest
+    }
+
+    fn names(manifest: &ArtifactManifest) -> Vec<String> {
+        manifest
+            .entries()
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect()
+    }
+
+    #[test]
+    fn merge_keeps_what_each_side_registered_alone() {
+        let shared = record("artifacts/scripts/shared.sh", 'a');
+        let base = manifest(&[("shared", shared.clone())]);
+        let ours = manifest(&[
+            ("shared", shared.clone()),
+            ("mine", record("artifacts/scripts/mine.sh", 'b')),
+        ]);
+        let theirs = manifest(&[
+            ("shared", shared),
+            ("other", record("artifacts/scripts/other.sh", 'c')),
+        ]);
+
+        let (merged, changes) =
+            ArtifactManifest::merge(Some(&base), &ours, &theirs).expect("merge");
+        assert_eq!(
+            names(&merged),
+            ["scripts.mine", "scripts.other", "scripts.shared"]
+        );
+        assert_eq!(changes.added, ["scripts.other"]);
+        assert!(changes.updated.is_empty() && changes.removed.is_empty());
+
+        // Two stores with no manifest in common merge the same way.
+        let (merged, _) = ArtifactManifest::merge(None, &ours, &theirs).expect("merge");
+        assert_eq!(merged.entries().len(), 3);
+    }
+
+    #[test]
+    fn merge_applies_a_change_or_a_removal_that_one_side_made() {
+        let old = record("artifacts/scripts/tool.sh", 'a');
+        let new = record("artifacts/scripts/tool.sh", 'b');
+        let gone = record("artifacts/scripts/gone.sh", 'c');
+        let dropped = record("artifacts/scripts/dropped.sh", 'd');
+        let base = manifest(&[
+            ("tool", old.clone()),
+            ("gone", gone.clone()),
+            ("dropped", dropped.clone()),
+        ]);
+        // They changed `tool` and removed `gone`; we removed `dropped`.
+        let ours = manifest(&[("tool", old), ("gone", gone)]);
+        let theirs = manifest(&[("tool", new.clone()), ("dropped", dropped)]);
+
+        let (merged, changes) =
+            ArtifactManifest::merge(Some(&base), &ours, &theirs).expect("merge");
+        assert_eq!(names(&merged), ["scripts.tool"]);
+        assert_eq!(merged.find_entry("tool").expect("tool").record, new);
+        assert_eq!(changes.updated, ["scripts.tool"]);
+        assert_eq!(changes.removed, ["scripts.gone"]);
+        assert!(changes.added.is_empty());
+    }
+
+    #[test]
+    fn merge_keeps_a_change_over_a_removal() {
+        let old = record("artifacts/scripts/tool.sh", 'a');
+        let new = record("artifacts/scripts/tool.sh", 'b');
+        let base = manifest(&[("tool", old)]);
+        let changed = manifest(&[("tool", new.clone())]);
+        let removed = manifest(&[]);
+
+        let (merged, changes) =
+            ArtifactManifest::merge(Some(&base), &changed, &removed).expect("merge");
+        assert_eq!(merged.find_entry("tool").expect("tool").record, new);
+        assert_eq!(changes, ManifestMerge::default());
+
+        let (merged, changes) =
+            ArtifactManifest::merge(Some(&base), &removed, &changed).expect("merge");
+        assert_eq!(merged.find_entry("tool").expect("tool").record, new);
+        assert_eq!(changes.added, ["scripts.tool"]);
+    }
+
+    #[test]
+    fn merge_names_an_artifact_that_both_sides_registered_differently() {
+        let ours = manifest(&[("tool", record("artifacts/scripts/tool.sh", 'a'))]);
+        let theirs = manifest(&[("tool", record("artifacts/scripts/tool.sh", 'b'))]);
+        assert_eq!(
+            ArtifactManifest::merge(None, &ours, &theirs).expect_err("conflict"),
+            ["scripts.tool"]
+        );
+
+        // The same file registered at two times is one registration.
+        let mut later = record("artifacts/scripts/tool.sh", 'a');
+        later.created_at = Some("2026-12-01T00:00:00Z".to_string());
+        let theirs = manifest(&[("tool", later)]);
+        let (merged, changes) = ArtifactManifest::merge(None, &ours, &theirs).expect("merge");
+        assert_eq!(
+            merged.find_entry("tool").expect("tool").record.created_at,
+            None
+        );
+        assert_eq!(changes, ManifestMerge::default());
     }
 
     #[test]

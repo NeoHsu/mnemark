@@ -11,7 +11,7 @@ pub(crate) fn cmd_retro(app: &App, command: RetroCommand) -> Result<()> {
     let recent_history = query_json_rows(
         &conn,
         &format!(
-            "SELECT id, memory_id, action, old_content, new_content, source, created_at
+            "SELECT id, memory_id, action, old_content, new_content, source, actor, created_at
              FROM changelog
              ORDER BY created_at DESC
              LIMIT {limit}"

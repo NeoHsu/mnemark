@@ -30,6 +30,19 @@ mem workflow find release --scope auto
 mem workflow show release_runbook --checklist
 ```
 
+`mem workflow find "<intent>"` takes the words an agent has for its task, such
+as `release mnemark`. A workflow fits when it carries the intent as an
+`intent:` or `workflow:` tag, holds it verbatim, or holds at least three fifths
+of the intent's words by weight. A word weighs more the fewer workflows hold
+it, so the name of a project that many runbooks mention decides little, and a
+word found only in a runbook's content, not in its name, description, or tags,
+counts for 0.7 of its weight: a deploy runbook whose steps mention tests does
+not fit `fix the failing unit test`. Results come best fit first, and among
+equal fits project scope, confidence, and tag and name matches decide. The find
+splits words as the search index does but never reads the index. When it
+returns `[]`, no runbook fits; `mem query "<intent>" --type workflow` still
+ranks every workflow that shares a word with the intent.
+
 The default [workflow template](../templates/workflow.yaml) is a minimal draft.
 Use `mem workflow new <name> --examples full` when repository and
 knowledge-store helper examples are useful. Drafts and `<replace: ...>`

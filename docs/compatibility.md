@@ -10,7 +10,7 @@ the exact `v0.12.0` commit after its artifact workflow succeeds.
 | Rust MSRV | 1.100.1 |
 | Source-build C toolchain | Platform-native Clang/GCC/MSVC; Zig is not required |
 | Release targets | macOS arm64/x86_64, Linux arm64/x86_64, Windows x86_64 |
-| Store | SQLite schema v6; explicit backup-first migration |
+| Store | SQLite schema v7; explicit backup-first migration |
 | JSON errors | `contract_version: 1`; required fields stable within a minor release |
 | Bundle | Format v2 with per-file SHA-256 integrity manifest |
 | Workflow | `schema_version: 1` |
@@ -137,3 +137,13 @@ exported it, run `mem migrate` there with this release, and export a new
 bundle. Stores that sync with each other through Git must all run a release
 with schema v6, because an older release rejects the migrated `memory.db` that
 a pull brings.
+
+Schema v7 adds an `actor` column to the changelog and to the workflow runs:
+the coding agent that wrote each event (see
+[Which agent wrote](runtime-model.md#which-agent-wrote)). `mem migrate` adds
+the column and leaves every earlier event without an actor. The rules of
+schema v6 hold here as well: this release rejects a store until it is
+migrated, `mem merge` accepts a schema v6 database as its source, a bundle
+exported from a schema v6 store is rejected, and every machine that syncs a
+store through Git moves to a release with schema v7 before any of them
+migrates it.

@@ -1,5 +1,6 @@
 mod support;
 
+mod actor;
 mod agent_memory_contract;
 mod artifact;
 mod audit;

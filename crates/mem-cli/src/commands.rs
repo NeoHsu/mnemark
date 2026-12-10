@@ -251,7 +251,7 @@ pub(crate) use prime::cmd_prime;
 pub(crate) use query::cmd_query;
 pub(crate) use reconcile::cmd_reconcile;
 pub(crate) use retro::cmd_retro;
-pub(crate) use setup::cmd_setup;
+pub(crate) use setup::{PLATFORMS, cmd_setup};
 pub(crate) use sync::cmd_sync;
 pub(crate) use workflow::cmd_workflow;
 
@@ -283,6 +283,7 @@ mod tests {
             config: Config::default(),
             store_source: StoreSource::CliOverride,
             lock_timeout: mem_core::app::DEFAULT_LOCK_TIMEOUT,
+            actor: None,
         }
     }
 

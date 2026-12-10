@@ -12,7 +12,8 @@ pub use companion::{
     load_companions,
 };
 pub use manifest::{
-    ArtifactEntry, ArtifactKind, ArtifactManifest, ArtifactOrigin, ArtifactRecord, manifest_digest,
+    ArtifactEntry, ArtifactKind, ArtifactManifest, ArtifactOrigin, ArtifactRecord, ManifestMerge,
+    manifest_digest,
 };
 pub use operations::{
     AddArtifact, AddArtifactFrom, ArtifactCheckReport, ArtifactChecksumMismatch, ArtifactPathIssue,

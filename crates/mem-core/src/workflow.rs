@@ -6,6 +6,7 @@ use crate::{db::Memory, error, util::normalized_text};
 
 mod artifacts;
 mod checklist;
+mod intent;
 
 pub use artifacts::{
     ScriptCheckout, WorkflowArtifactCheck, WorkflowArtifactReference, WorkflowArtifactReport,
@@ -13,6 +14,7 @@ pub use artifacts::{
     validate_artifact_references,
 };
 pub use checklist::{outputs, post_run_memory, render_checklist};
+pub use intent::{MIN_INTENT_FIT, find};
 
 #[cfg(test)]
 use checklist::push_checklist_field;

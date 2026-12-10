@@ -20,8 +20,9 @@ pub(super) fn merge_workflow_runs(
         return Ok(());
     }
     let uid_expr = compatible_uid_expression(incoming, "workflow_runs")?;
+    let actor_expr = compatible_actor_expression(incoming, "workflow_runs")?;
     let sql = format!(
-        "SELECT id, {uid_expr}, memory_id, result, note, source, created_at
+        "SELECT id, {uid_expr}, memory_id, result, note, source, created_at, {actor_expr}
          FROM workflow_runs ORDER BY id"
     );
     let mut stmt = incoming.prepare(&sql)?;
@@ -34,10 +35,11 @@ pub(super) fn merge_workflow_runs(
             row.get::<_, Option<String>>(4)?,
             row.get::<_, Option<String>>(5)?,
             row.get::<_, String>(6)?,
+            row.get::<_, Option<String>>(7)?,
         ))
     })?;
     for row in rows {
-        let (id, uid, memory_id, result, note, source, created_at) = row?;
+        let (id, uid, memory_id, result, note, source, created_at, actor) = row?;
         let uid = effective_event_uid(uid, incoming_store, "workflow-run", id);
         if local_event_id(conn, "workflow_runs", &uid)?.is_some() {
             report.workflow_runs_identical += 1;
@@ -56,9 +58,17 @@ pub(super) fn merge_workflow_runs(
         }
         conn.execute(
             "INSERT INTO workflow_runs
-             (uid, memory_id, result, note, source, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![uid, memory_id, result, note, source, created_at],
+             (uid, memory_id, result, note, source, created_at, actor)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                uid,
+                memory_id,
+                result,
+                note,
+                source,
+                created_at,
+                crate::db::trusted_actor(actor)
+            ],
         )?;
         report.workflow_runs_imported += 1;
     }
@@ -77,8 +87,10 @@ pub(super) fn merge_changelog(
         return Ok(());
     }
     let uid_expr = compatible_uid_expression(incoming, "changelog")?;
+    let actor_expr = compatible_actor_expression(incoming, "changelog")?;
     let sql = format!(
-        "SELECT id, {uid_expr}, memory_id, action, old_content, new_content, source, created_at
+        "SELECT id, {uid_expr}, memory_id, action, old_content, new_content, source, created_at,
+                {actor_expr}
          FROM changelog ORDER BY id"
     );
     let mut stmt = incoming.prepare(&sql)?;
@@ -92,10 +104,12 @@ pub(super) fn merge_changelog(
             row.get::<_, Option<String>>(5)?,
             row.get::<_, Option<String>>(6)?,
             row.get::<_, String>(7)?,
+            row.get::<_, Option<String>>(8)?,
         ))
     })?;
     for row in rows {
-        let (id, uid, memory_id, action, old_content, new_content, source, created_at) = row?;
+        let (id, uid, memory_id, action, old_content, new_content, source, created_at, actor) =
+            row?;
         let uid = effective_event_uid(uid, incoming_store, "change", id);
         if local_event_id(conn, "changelog", &uid)?.is_some() {
             report.changelog_identical += 1;
@@ -126,8 +140,8 @@ pub(super) fn merge_changelog(
         }
         conn.execute(
             "INSERT INTO changelog
-             (uid, memory_id, action, old_content, new_content, source, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             (uid, memory_id, action, old_content, new_content, source, created_at, actor)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 uid,
                 mapped_memory_id,
@@ -135,7 +149,8 @@ pub(super) fn merge_changelog(
                 old_content,
                 new_content,
                 source,
-                created_at
+                created_at,
+                crate::db::trusted_actor(actor)
             ],
         )?;
         report.changelog_imported += 1;
@@ -171,6 +186,16 @@ pub(super) fn compatible_uid_expression(conn: &Connection, table: &str) -> Resul
         Ok("uid")
     } else {
         Ok("NULL AS uid")
+    }
+}
+
+/// The `actor` column of `table`, or `NULL` for a store from before schema
+/// v7, which has none.
+fn compatible_actor_expression(conn: &Connection, table: &str) -> Result<&'static str> {
+    if crate::db::column_exists(conn, table, "actor")? {
+        Ok("actor")
+    } else {
+        Ok("NULL AS actor")
     }
 }
 

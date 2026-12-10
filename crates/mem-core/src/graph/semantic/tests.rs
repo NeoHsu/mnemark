@@ -387,6 +387,7 @@ fn merge(
     merge_semantic_edges(
         conn,
         incoming,
+        None,
         memory_id_map,
         &HashMap::new(),
         review_memory_ids,
@@ -630,6 +631,7 @@ fn merge_rejects_or_redacts_secrets_and_enforces_resource_limits() {
     let error = merge_semantic_edges(
         &target,
         &incoming,
+        None,
         &HashMap::new(),
         &HashMap::new(),
         &HashSet::new(),
@@ -752,6 +754,7 @@ fn merge_outcome(input: &Value) -> std::result::Result<GraphSemanticMergeReport,
     merge_semantic_edges(
         &initialized_connection(),
         &incoming,
+        None,
         &HashMap::new(),
         &HashMap::new(),
         &HashSet::new(),

@@ -131,6 +131,7 @@ fn import_bundle_merge(
         Some(merge_database(
             app,
             &temp.join("memory.db"),
+            None,
             false,
             allow_secret_redaction,
         )?)

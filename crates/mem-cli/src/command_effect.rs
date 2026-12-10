@@ -117,7 +117,7 @@ impl CommandEffect {
                     SetupCommand::ClaudeCode(args)
                     | SetupCommand::Codex(args)
                     | SetupCommand::Pi(args)
-                    | SetupCommand::GeminiCli(args)
+                    | SetupCommand::Antigravity(args)
                     | SetupCommand::Opencode(args) => !args.dry_run,
                 };
                 if writes_files {

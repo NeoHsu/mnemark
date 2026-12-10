@@ -22,7 +22,7 @@ Four layers participate: you, the coding agent (wired by `mem setup`), the
                      "記住…" / "幫我存" / recall / retro
                                v
  +-------------------------------------------------------------------+
- |  CODING AGENT   Claude Code / Codex / pi / Gemini / opencode      |
+ |  CODING AGENT   Claude Code / Codex / pi / Antigravity / opencode |
  |                                                                   |
  |  `mem setup <platform>` wires up to 3 user-level layers:          |
  |    [1] policy block  -> read-only prime gate before first reply   |
@@ -155,7 +155,7 @@ response carries the `threshold` and each candidate's `score`.
        +-- project:<repository> ---------------+   (detected from git remote)
                                                |
                                                v
-        rank each section: project scope -> source trust -> confidence -> telemetry -> recency
+        rank each section: project scope -> source trust -> confidence -> recency
                                                |
         section priority:  user > feedback > preference > project > workflow
                                                |
@@ -211,7 +211,8 @@ it; **the agent executes the steps** and stops at the safety gates.
   recurring task
        |
        v
-  mem workflow find "<intent>"    prefer: project scope > high confidence > tag match
+  mem workflow find "<intent>"    fits the intent's words; then project scope >
+       |                           high confidence > tag match
        |
        v
   mem workflow show <name> --checklist
@@ -260,14 +261,22 @@ Rule of thumb: prose that agents keep violating should become a *mechanism*
         |
         |  both machines changed memory.db?
         v
-   binary conflict  ->  keep local db, merge the remote copy via `mem merge` logic
+   binary conflict  ->  keep local db, merge the remote copy via `mem merge` logic,
+        |               with the merge base's memory.db to tell who changed what
+        v
+   one machine changed or removed a memory  ->  the other takes that state
         |
         v
-   same-name content conflicts  ->  pending ambiguity records  (no rows lost)
+   both machines changed one memory  ->  pending ambiguity record  (no rows lost)
         |
         v
    mem ambiguity list --pending   ;   mem ambiguity resolve <id> …
 ```
+
+Two machines that each registered an artifact both changed `manifest.toml`;
+sync merges its entries by artifact name. It stops, with the store as it was
+before the fetch, when both machines changed one artifact file or registered
+one name differently.
 
 Without a configured remote, `mem sync` commits locally and reports
 `local_only`. It refuses to commit into an enclosing repo — the store root must
