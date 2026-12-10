@@ -2,7 +2,7 @@
 
 All notable changes to mnemark are documented here.
 
-## [Unreleased — 0.12.0]
+## [0.12.0] - 2026-12-10
 
 ### 0.12.0 — Upgrade steps
 

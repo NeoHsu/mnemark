@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "skillVersion": "0.11.2",
-  "cliVersion": "0.11.2",
+  "skillVersion": "0.12.0",
+  "cliVersion": "0.12.0",
   "compatibility": "exact",
-  "releaseTag": "v0.11.2"
+  "releaseTag": "v0.12.0"
 }

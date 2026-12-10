@@ -2,7 +2,7 @@
 
 This guide covers installing `mem`, initializing one private store, saving and
 querying the first memory, and wiring one coding agent.
-It documents source version `0.11.2`. Verify `mem --version` and use the matching
+It documents source version `0.12.0`. Verify `mem --version` and use the matching
 Git tag and GitHub Release after its artifact workflow succeeds.
 
 ## Install a verified release
@@ -129,7 +129,7 @@ delimited context block was already injected. The Claude Code hook runs the
 same command:
 
 ```bash
-mem --read-only prime --skill-version 0.11.2
+mem --read-only prime --skill-version 0.12.0
 ```
 
 This session gate checks that `mem` accepts the skill, that the store exists,
@@ -168,8 +168,8 @@ skill. An equivalent exact-version manual install, followed by a check that
 `mem` accepts the skill, is:
 
 ```bash
-npx skills add https://github.com/NeoHsu/mnemark/tree/v0.11.2 --skill mnemark
-mem --json-errors contract --skill-version 0.11.2
+npx skills add https://github.com/NeoHsu/mnemark/tree/v0.12.0 --skill mnemark
+mem --json-errors contract --skill-version 0.12.0
 ```
 
 For development from a local checkout:
