@@ -15,3 +15,4 @@ load-bearing boundary exists.
 | [0007](0007-prime-session-gate.md) | Accepted | Prime with `--skill-version` becomes the one session-start command and gate; the policy, not the hook, is the contract |
 | [0008](0008-graph-reads-derive-in-memory.md) | Accepted | Focused priming and graph reads build a stale projection in memory, so they run under `--read-only` without writing the store |
 | [0009](0009-contract-floor-for-agent-wiring.md) | Accepted | A release accepts skills, policy blocks, and hooks back to a contract floor that rises only when older agent text breaks |
+| [0010](0010-find-artifacts-through-companion-memories.md) | Proposed | Store artifacts are the agent's shared tools; each is found through a companion memory that says when and how to use it |
