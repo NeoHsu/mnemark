@@ -184,12 +184,13 @@ under `[not shown]`; fewer complete entries come before more clipped ones.
 `mem show <name>...` prints the complete record of any of them without writing
 to the store.
 
-Workflows prime with their `goal` line only; load the full runbook on demand
-with `mem workflow show`. `mem prime --focus "<task>"` additionally ensures the
-local graph is current and adds budget-capped, scored graph neighborhood context
-for task starts that need relationship context. Focused and graph-dependent
-reads may update only rebuildable graph/index state. Ordinary query is lock-free
-and no-touch by default; `--touch` is the explicit telemetry-writing mode.
+Workflows prime with their `goal` only, read from the runbook's YAML or JSON;
+load the full runbook on demand with `mem workflow show`.
+`mem prime --focus "<task>"` adds budget-capped, scored graph neighborhood
+context for task starts that need relationship context. Focused priming and
+graph reads write nothing: when the graph projection is stale, they build it
+in memory for that call (ADR 0008). Ordinary query is lock-free and no-touch by
+default; `--touch` is the explicit telemetry-writing mode.
 
 Query text is matched as written and without regard to letter case, so `CLI`
 finds `cli` and the words `AND`, `OR`, `NOT`, and `IN` are searched like any

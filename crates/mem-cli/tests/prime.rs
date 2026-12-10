@@ -201,32 +201,62 @@ fn prime_escapes_delimiters_and_control_lines_from_stored_data() {
 fn prime_shows_workflow_goal_not_body() {
     let store = TestRuntimeStore::new("prime-workflow");
     store.run(&["init"]);
-    let workflow = "schema_version: 1\ngoal: ship a release safely\ntriggers:\n  - release\nsteps:\n  - id: build\n    check: build passes\nstop_conditions:\n  - checks fail\n";
-    let path = store.run_dir().join("wf.yaml");
-    fs::write(&path, workflow).expect("write workflow");
-    store.run(&[
-        "save",
-        "--type",
-        "workflow",
-        "--name",
-        "release_runbook",
-        "--tags",
-        "[\"workflow:release\"]",
-        "--content-file",
-        path.to_str().expect("path"),
-    ]);
+    for (name, workflow) in [
+        (
+            "release_runbook",
+            "schema_version: 1\ngoal: ship a release safely\ntriggers:\n  - release\nsteps:\n  - id: build\n    check: build passes\nstop_conditions:\n  - checks fail\n",
+        ),
+        (
+            "key_rotation",
+            "schema_version: 1\ngoal: >-\n  rotate the signing key\n  before it expires\ntriggers:\n  - signing key expiry\nsteps:\n  - id: rotate\n    manual: issue a new key and revoke the old one\nstop_conditions:\n  - the old key is still in use\n",
+        ),
+        (
+            "backup_restore",
+            "schema_version: 1\ngoal: \"restore: from the nightly backup\"\ntriggers:\n  - lost data\nsteps:\n  - id: restore\n    check: the backup archive verifies\nstop_conditions:\n  - no verified archive exists\n",
+        ),
+    ] {
+        let path = store.run_dir().join(format!("{name}.yaml"));
+        fs::write(&path, workflow).expect("write workflow");
+        let saved: serde_json::Value = serde_json::from_str(&store.run(&[
+            "save",
+            "--type",
+            "workflow",
+            "--name",
+            name,
+            "--tags",
+            &json!([format!("workflow:{name}")]).to_string(),
+            "--content-file",
+            path.to_str().expect("path"),
+        ]))
+        .expect("save json");
+        assert_eq!(saved["status"], "saved", "{saved}");
+    }
 
     let output = store.run(&["prime"]);
     assert!(output.contains("[workflow]"), "workflow section: {output}");
-    assert!(
-        output.contains(
-            "- release_runbook [workflow] scope=global confidence=medium source=agent :: ship a release safely"
-        ),
-        "goal line: {output}"
-    );
+    for line in [
+        "- release_runbook [workflow] scope=global confidence=medium source=agent :: ship a release safely\n",
+        "- key_rotation [workflow] scope=global confidence=medium source=agent :: rotate the signing key before it expires\n",
+        "- backup_restore [workflow] scope=global confidence=medium source=agent :: restore: from the nightly backup\n",
+    ] {
+        assert!(output.contains(line), "goal line {line:?}: {output}");
+    }
     assert!(
         !output.contains("schema_version"),
         "runbook body must not prime: {output}"
+    );
+
+    let primed: serde_json::Value =
+        serde_json::from_str(&store.run(&["prime", "--format", "json"])).expect("prime json");
+    let rotation = primed["sections"]["workflow"]
+        .as_array()
+        .expect("workflow section")
+        .iter()
+        .find(|entry| entry["name"] == "key_rotation")
+        .expect("key_rotation entry");
+    assert_eq!(
+        rotation["content"], "rotate the signing key before it expires",
+        "{primed}"
     );
 }
 

@@ -145,6 +145,16 @@ pub(crate) fn parse_workflow_yaml(content: &str) -> Result<YamlValue> {
         .map_err(|source| error::usage(format!("parse workflow YAML/JSON: {source}")))
 }
 
+/// The top-level `goal` of workflow YAML or JSON, or `None` when the content
+/// does not parse or its goal is not non-empty text. A block scalar such as
+/// `goal: >-` yields its text, not the indicator on the `goal:` line, and a
+/// quoted goal yields the text without its quotes.
+pub fn goal(content: &str) -> Option<String> {
+    let value = parse_workflow_yaml(content).ok()?;
+    let goal = yaml_get(value.as_mapping()?, "goal")?.as_str()?.trim();
+    (!goal.is_empty()).then(|| goal.to_string())
+}
+
 pub fn validate_content(content: &str) -> Result<()> {
     let value = parse_workflow_yaml(content)?;
     let mapping = value
@@ -329,6 +339,35 @@ mod tests {
             output,
             "       ACTION (RUN):\n         | printf one\n         | printf two\n"
         );
+    }
+
+    #[test]
+    fn goal_reads_block_quoted_and_json_goals() {
+        assert_eq!(
+            goal("schema_version: 1\ngoal: >-\n  rotate the key\n  before it expires\nsteps: []\n")
+                .as_deref(),
+            Some("rotate the key before it expires")
+        );
+        assert_eq!(
+            goal("goal: |\n  first line\n  second line\n").as_deref(),
+            Some("first line\nsecond line")
+        );
+        assert_eq!(
+            goal("goal: \"check: a quoted goal\"\n").as_deref(),
+            Some("check: a quoted goal")
+        );
+        assert_eq!(
+            goal(r#"{"schema_version": 1, "goal": "ship it"}"#).as_deref(),
+            Some("ship it")
+        );
+        assert_eq!(
+            goal("steps:\n  - id: a\n    goal: nested\ngoal: top\n").as_deref(),
+            Some("top")
+        );
+        assert_eq!(goal("goal: \"  \"\n"), None);
+        assert_eq!(goal("goal:\n  key: value\n"), None);
+        assert_eq!(goal("schema_version: 1\n"), None);
+        assert_eq!(goal("goal: [unclosed\n"), None);
     }
 
     #[test]

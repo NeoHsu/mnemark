@@ -72,6 +72,13 @@ them the skill that finds and captures shared helpers, rerun
   --check-artifacts` adds that it may live in another repository or on a
   branch the checkout lacks.
 
+### 0.13.0 — Fixed
+
+- Fixed `mem prime` showing `>-` for a workflow whose `goal` is a YAML block
+  scalar, such as `goal: >-`, and showing the quotes of a quoted goal. Prime
+  now reads the goal from the runbook's YAML or JSON, so a workflow stored as
+  JSON shows its goal too.
+
 ## [0.12.0] - 2026-12-10
 
 ### 0.12.0 — Upgrade steps

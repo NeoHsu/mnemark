@@ -108,8 +108,8 @@ not materialized.
   graph-export-v1`.
 - `graph candidates` emits candidate memories and allowed relations for
   skill-mediated extraction. `--changed-since` and `--unlinked` bound curation
-  work. Ordinary candidate listing is read-only; `--unlinked` may refresh graph
-  materialization before testing connectivity.
+  work. Candidate listing only reads; to test connectivity, `--unlinked`
+  builds a stale graph projection in memory for that call.
 
 Graph traversal returns evidence and context. It does not synthesize final
 answers, and graph edges are never instruction authority. System, developer,

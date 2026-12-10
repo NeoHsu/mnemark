@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use mem_core::content_shape::digest;
 
 use super::*;
@@ -306,7 +308,7 @@ fn render_json(view: &PrimeView<'_>, layout: Layout) -> Result<String> {
                 ranked <= layout.shown
             })
             .map(|memory| {
-                let content = digest(entry_body(memory), layout.width);
+                let content = digest(&entry_body(memory), layout.width);
                 json!({
                     "name": memory.name,
                     "type": memory.r#type,
@@ -375,8 +377,6 @@ fn ensure_budget(rendered: &str, budget: usize) -> Result<()> {
     Ok(())
 }
 
-/// Workflows prime with their goal/description only; the runbook body is
-/// loaded on demand via `mem workflow show`.
 fn prime_line(value: &str) -> String {
     value
         .replace("BEGIN MNEMARK PRIOR DATA", "BEGIN_MNEMARK_PRIOR_DATA")
@@ -386,24 +386,17 @@ fn prime_line(value: &str) -> String {
         .collect()
 }
 
-fn entry_body(memory: &Memory) -> &str {
+/// Workflows prime with their parsed goal, or their description when the
+/// goal is missing; the runbook body is loaded on demand via
+/// `mem workflow show`.
+fn entry_body(memory: &Memory) -> Cow<'_, str> {
     if memory.r#type == "workflow" {
-        if let Some(goal) = memory
-            .content
-            .as_deref()
-            .and_then(|content| {
-                content
-                    .lines()
-                    .find_map(|line| line.trim().strip_prefix("goal:"))
-            })
-            .map(str::trim)
-            .filter(|goal| !goal.is_empty())
-        {
-            return goal;
-        }
-        return memory.description.as_deref().unwrap_or_default();
+        return match memory.content.as_deref().and_then(mem_core::workflow::goal) {
+            Some(goal) => Cow::Owned(goal),
+            None => Cow::Borrowed(memory.description.as_deref().unwrap_or_default()),
+        };
     }
-    memory.content.as_deref().unwrap_or_default()
+    Cow::Borrowed(memory.content.as_deref().unwrap_or_default())
 }
 
 fn render_text(view: &PrimeView<'_>, layout: Layout) -> String {
@@ -437,7 +430,7 @@ fn render_text(view: &PrimeView<'_>, layout: Layout) -> String {
             output.push_str(&format!("[{section}]\n"));
         }
         for memory in &memories[..visible] {
-            let content = digest(&prime_line(entry_body(memory)), width);
+            let content = digest(&prime_line(&entry_body(memory)), width);
             incomplete |= content.shortened && *section != "workflow";
             output.push_str(&format!(
                 "- {} [{}] scope={} confidence={} source={} :: {}\n",
