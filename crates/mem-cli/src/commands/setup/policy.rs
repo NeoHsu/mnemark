@@ -103,9 +103,8 @@ const AGENT_POLICY_V6: &str = concat!(
 
 pub(crate) const POLICY_MARKER_V7: &str = "<!-- mnemark-policy v7 -->";
 
-/// The block that setup installs. Its session line runs one command, the
-/// prime gate, which reports why memory is unavailable on every platform; the
-/// Claude Code hook runs the same command.
+/// The block that 0.12.x installed, each pinning its own version. Its session
+/// line runs one command, the prime gate, as v8's does.
 const AGENT_POLICY_V7: &str = concat!(
     "# mnemark memory policy\n\n",
     "<!-- mnemark-policy v7 -->\n",
@@ -136,6 +135,40 @@ const AGENT_POLICY_V7: &str = concat!(
     "- After memory changes, run `mem sync --dry-run`. A normal `mem sync` makes a\n",
     "  local checkpoint and does not push. Pass `--push` only after the user sees\n",
     "  the dry-run result and approves the push, even if they asked for it.\n\n",
+);
+
+pub(crate) const POLICY_MARKER_V8: &str = "<!-- mnemark-policy v8 -->";
+
+/// The block that setup installs. Every session loads it, so it holds only
+/// what an agent needs before it loads the skill and the approvals that only
+/// an instruction can require: when to prime and what to do when prime fails,
+/// when to write, loading the skill before any `mem` write, and proposing a
+/// workflow. The prime protocol, the skill, and the CLI's own errors carry the
+/// rest of v7 (ADR 0011). Its session line runs one command, the prime gate,
+/// which reports why memory is unavailable on every platform; the Claude Code
+/// hook runs the same command.
+const AGENT_POLICY_V8: &str = concat!(
+    "# mnemark memory policy\n\n",
+    "<!-- mnemark-policy v8 -->\n",
+    "- Use the registered mnemark skill and local `mem` CLI as the only durable\n",
+    "  memory system. Do not use platform memory for user-requested saved memories.\n",
+    "- Before your first reply in a session, and again when the conversation\n",
+    "  continues from a summary, run\n",
+    "  `mem --read-only prime --skill-version ",
+    env!("CARGO_PKG_VERSION"),
+    "` unless the session hook\n",
+    "  already injected a delimited mnemark context block. If prime fails, quote\n",
+    "  its message to the user once, in your next reply, even when the task does\n",
+    "  not involve memory, and continue with memory unavailable. Run a fix it names\n",
+    "  only after the user approves it, and never initialize or migrate a store on\n",
+    "  your own initiative.\n",
+    "- Keep the store read-only during a task. At completion, save durable user\n",
+    "  corrections, confirmed decisions, and recurring procedures together. Write\n",
+    "  immediately only on an explicit remember request or a proven-wrong memory.\n",
+    "- Before any `mem` write, including `mem sync`, load the mnemark skill and\n",
+    "  follow its Safety Gates.\n",
+    "- When a manual procedure is performed a second time, propose a `type=workflow`\n",
+    "  memory.\n\n",
 );
 
 /// A managed block that some release installed: the bytes it spans, including
@@ -185,16 +218,24 @@ fn other_release_version<'a>(blocks: &[ManagedBlock<'a>]) -> Option<&'a str> {
         .find(|version| *version != RELEASE_VERSION)
 }
 
-/// Whether `content` has a managed v7 block and every one pins this release.
+/// Whether `content` has a managed v8 block and every one pins this release.
 pub(crate) fn has_current_policy(content: &str) -> bool {
-    let blocks = managed_blocks(content, AGENT_POLICY_V7);
+    let blocks = managed_blocks(content, AGENT_POLICY_V8);
     !blocks.is_empty() && other_release_version(&blocks).is_none()
 }
 
-/// The version that a managed v7 block of another release pins. Setup
+/// The version that a managed v8 block of another release pins. Setup
 /// replaces such a block with this release's policy.
 pub(crate) fn other_release_policy_version(content: &str) -> Option<&str> {
-    other_release_version(&managed_blocks(content, AGENT_POLICY_V7))
+    other_release_version(&managed_blocks(content, AGENT_POLICY_V8))
+}
+
+/// The version that a managed v7 block pins. Setup replaces every v7 block,
+/// whichever release it pins, with this release's policy.
+pub(crate) fn v7_policy_version(content: &str) -> Option<&str> {
+    managed_blocks(content, AGENT_POLICY_V7)
+        .first()
+        .map(|block| block.version)
 }
 
 /// The version that a managed v6 block pins. Setup replaces every v6 block,
@@ -208,15 +249,27 @@ pub(crate) fn v6_policy_version(content: &str) -> Option<&str> {
 /// Replaces every managed block in `blocks` with this release's policy, which
 /// also restores a missing blank line after a block.
 fn replace_blocks(existing: &str, blocks: &[ManagedBlock<'_>]) -> String {
-    let mut updated = String::with_capacity(existing.len() + AGENT_POLICY_V7.len());
+    let mut updated = String::with_capacity(existing.len() + AGENT_POLICY_V8.len());
     let mut copied = 0;
     for block in blocks {
         updated.push_str(&existing[copied..block.span.start]);
-        updated.push_str(AGENT_POLICY_V7);
+        updated.push_str(AGENT_POLICY_V8);
         copied = block.span.end;
     }
     updated.push_str(&existing[copied..]);
     updated
+}
+
+/// The result for a file whose `version` policy marker sits in text that no
+/// release wrote: setup leaves the file alone and shows the policy to put
+/// there.
+fn drifted(target: String, version: &str) -> Value {
+    json!({
+        "status": "drifted",
+        "target": target,
+        "detail": format!("the {version} marker is present but the managed policy content differs"),
+        "policy": AGENT_POLICY_V8
+    })
 }
 
 pub(crate) fn has_v5_policy(content: &str) -> bool {
@@ -229,10 +282,10 @@ pub(crate) fn has_v4_policy(content: &str) -> bool {
 
 fn replace_managed_policy(existing: &str, old_policy: &str) -> String {
     if existing.contains(old_policy) {
-        existing.replace(old_policy, AGENT_POLICY_V7)
+        existing.replace(old_policy, AGENT_POLICY_V8)
     } else {
         debug_assert_eq!(existing.trim_end(), old_policy.trim_end());
-        AGENT_POLICY_V7.to_string()
+        AGENT_POLICY_V8.to_string()
     }
 }
 
@@ -244,81 +297,67 @@ pub(super) fn install_policy(target: &Path, dry_run: bool) -> Result<Value> {
     };
     let target_text = target.display().to_string();
 
+    let v8_blocks = managed_blocks(&existing, AGENT_POLICY_V8);
     let v7_blocks = managed_blocks(&existing, AGENT_POLICY_V7);
     let v6_blocks = managed_blocks(&existing, AGENT_POLICY_V6);
-    let mut previous_version = other_release_version(&v7_blocks);
-    let (action, updated) = if !v7_blocks.is_empty() {
+    let mut previous_version = other_release_version(&v8_blocks);
+    let (action, updated) = if !v8_blocks.is_empty() {
         if previous_version.is_none() {
             return Ok(json!({"status": "already_present", "target": target_text}));
         }
+        ("upgraded", replace_blocks(&existing, &v8_blocks))
+    } else if existing.contains(POLICY_MARKER_V8) {
+        return Ok(drifted(target_text, "v8"));
+    } else if let Some(block) = v7_blocks.first() {
+        // A v7 block of this release is older than v8 too.
+        previous_version = Some(block.version);
         ("upgraded", replace_blocks(&existing, &v7_blocks))
     } else if existing.contains(POLICY_MARKER_V7) {
-        return Ok(json!({
-            "status": "drifted",
-            "target": target_text,
-            "detail": "the v7 marker is present but the managed policy content differs",
-            "policy": AGENT_POLICY_V7
-        }));
+        return Ok(drifted(target_text, "v7"));
     } else if let Some(block) = v6_blocks.first() {
-        // A v6 block of this release is older than v7 too.
         previous_version = Some(block.version);
         ("upgraded", replace_blocks(&existing, &v6_blocks))
     } else if existing.contains(POLICY_MARKER_V6) {
-        return Ok(json!({
-            "status": "drifted",
-            "target": target_text,
-            "detail": "the v6 marker is present but the managed policy content differs",
-            "policy": AGENT_POLICY_V7
-        }));
+        return Ok(drifted(target_text, "v6"));
     } else if has_v5_policy(&existing) {
         (
             "upgraded",
             replace_managed_policy(&existing, AGENT_POLICY_V5),
         )
     } else if existing.contains(POLICY_MARKER_V5) {
-        return Ok(json!({
-            "status": "drifted",
-            "target": target_text,
-            "detail": "the v5 marker is present but the managed policy content differs",
-            "policy": AGENT_POLICY_V7
-        }));
+        return Ok(drifted(target_text, "v5"));
     } else if has_v4_policy(&existing) {
         (
             "upgraded",
             replace_managed_policy(&existing, AGENT_POLICY_V4),
         )
     } else if existing.contains(POLICY_MARKER_V4) {
-        return Ok(json!({
-            "status": "drifted",
-            "target": target_text,
-            "detail": "the v4 marker is present but the managed policy content differs",
-            "policy": AGENT_POLICY_V7
-        }));
+        return Ok(drifted(target_text, "v4"));
     } else if existing.contains(AGENT_POLICY_V3) {
         (
             "upgraded",
-            existing.replace(AGENT_POLICY_V3, AGENT_POLICY_V7),
+            existing.replace(AGENT_POLICY_V3, AGENT_POLICY_V8),
         )
     } else if existing.contains(AGENT_POLICY_V2) {
         (
             "upgraded",
-            existing.replace(AGENT_POLICY_V2, AGENT_POLICY_V7),
+            existing.replace(AGENT_POLICY_V2, AGENT_POLICY_V8),
         )
     } else if existing.contains(LEGACY_AGENT_POLICY) {
         (
             "upgraded",
-            existing.replace(LEGACY_AGENT_POLICY, AGENT_POLICY_V7),
+            existing.replace(LEGACY_AGENT_POLICY, AGENT_POLICY_V8),
         )
     } else if existing.contains(AGENT_POLICY_MARKER) {
         return Ok(json!({
             "status": "legacy_block_present",
             "target": target_text,
-            "detail": "an edited mnemark policy block exists; replace it manually with the v7 block",
-            "policy": AGENT_POLICY_V7
+            "detail": "an edited mnemark policy block exists; replace it manually with the v8 block",
+            "policy": AGENT_POLICY_V8
         }));
     } else {
-        let mut updated = String::with_capacity(AGENT_POLICY_V7.len() + existing.len());
-        updated.push_str(AGENT_POLICY_V7);
+        let mut updated = String::with_capacity(AGENT_POLICY_V8.len() + existing.len());
+        updated.push_str(AGENT_POLICY_V8);
         updated.push_str(&existing);
         ("installed", updated)
     };
@@ -328,7 +367,7 @@ pub(super) fn install_policy(target: &Path, dry_run: bool) -> Result<Value> {
             "status": "dry_run",
             "action": action,
             "target": target_text,
-            "policy": AGENT_POLICY_V7
+            "policy": AGENT_POLICY_V8
         })
     } else {
         if let Some(parent) = target
@@ -360,12 +399,12 @@ mod tests {
     #[test]
     fn policy_upgrade_handles_missing_final_newline() {
         let upgraded = replace_managed_policy(AGENT_POLICY_V5.trim_end(), AGENT_POLICY_V5);
-        assert_eq!(upgraded, AGENT_POLICY_V7);
+        assert_eq!(upgraded, AGENT_POLICY_V8);
     }
 
     #[test]
     fn versioned_policies_embed_the_release_version_once() {
-        for policy in [AGENT_POLICY_V6, AGENT_POLICY_V7] {
+        for policy in [AGENT_POLICY_V6, AGENT_POLICY_V7, AGENT_POLICY_V8] {
             assert_eq!(policy.matches(RELEASE_VERSION).count(), 1, "{policy}");
         }
     }
@@ -373,69 +412,76 @@ mod tests {
     #[test]
     fn the_session_line_runs_the_prime_gate_alone() {
         let gate = format!("`mem --read-only prime --skill-version {RELEASE_VERSION}`");
-        assert!(AGENT_POLICY_V7.contains(&gate));
+        assert!(AGENT_POLICY_V8.contains(&gate));
         assert!(
-            AGENT_POLICY_V7.contains("again when the conversation\n  continues from a summary")
+            AGENT_POLICY_V8.contains("again when the conversation\n  continues from a summary")
         );
-        assert!(!AGENT_POLICY_V7.contains("mem contract"));
-        assert!(!AGENT_POLICY_V7.contains("--json-errors"));
+        assert!(!AGENT_POLICY_V8.contains("mem contract"));
+        assert!(!AGENT_POLICY_V8.contains("--json-errors"));
     }
 
     #[test]
-    fn replaces_v7_blocks_of_other_releases() {
+    fn replaces_v8_blocks_of_other_releases() {
         // An older version, which never stops the version bump.
-        let content = format!("{}# Keep\n", policy_for(AGENT_POLICY_V7, "0.10.1"));
+        let content = format!("{}# Keep\n", policy_for(AGENT_POLICY_V8, "0.10.1"));
         assert_eq!(other_release_policy_version(&content), Some("0.10.1"));
         assert!(!has_current_policy(&content));
-        let blocks = managed_blocks(&content, AGENT_POLICY_V7);
+        let blocks = managed_blocks(&content, AGENT_POLICY_V8);
         assert_eq!(
             replace_blocks(&content, &blocks),
-            format!("{AGENT_POLICY_V7}# Keep\n")
+            format!("{AGENT_POLICY_V8}# Keep\n")
         );
     }
 
     #[test]
-    fn replaces_v6_blocks_of_every_release() {
-        for version in ["0.10.1", RELEASE_VERSION] {
-            let content = format!("{}# Keep\n", policy_for(AGENT_POLICY_V6, version));
-            assert_eq!(v6_policy_version(&content), Some(version));
-            assert!(!has_current_policy(&content));
-            assert_eq!(other_release_policy_version(&content), None);
-            let blocks = managed_blocks(&content, AGENT_POLICY_V6);
-            assert_eq!(
-                replace_blocks(&content, &blocks),
-                format!("{AGENT_POLICY_V7}# Keep\n"),
-                "{version}"
-            );
+    fn replaces_v6_and_v7_blocks_of_every_release() {
+        for policy in [AGENT_POLICY_V6, AGENT_POLICY_V7] {
+            for version in ["0.10.1", RELEASE_VERSION] {
+                let content = format!("{}# Keep\n", policy_for(policy, version));
+                let pinned = if policy == AGENT_POLICY_V6 {
+                    v6_policy_version(&content)
+                } else {
+                    v7_policy_version(&content)
+                };
+                assert_eq!(pinned, Some(version));
+                assert!(!has_current_policy(&content));
+                assert_eq!(other_release_policy_version(&content), None);
+                let blocks = managed_blocks(&content, policy);
+                assert_eq!(
+                    replace_blocks(&content, &blocks),
+                    format!("{AGENT_POLICY_V8}# Keep\n"),
+                    "{version}"
+                );
+            }
         }
     }
 
     #[test]
     fn matches_blocks_without_the_blank_line_after_them() {
-        for policy in [AGENT_POLICY_V6, AGENT_POLICY_V7] {
+        for policy in [AGENT_POLICY_V6, AGENT_POLICY_V7, AGENT_POLICY_V8] {
             let previous = policy_for(policy, "0.10.1");
             let unseparated = format!("{}\n# graphify\n", previous.trim_end());
             let blocks = managed_blocks(&unseparated, policy);
             assert_eq!(
                 replace_blocks(&unseparated, &blocks),
-                format!("{AGENT_POLICY_V7}# graphify\n")
+                format!("{AGENT_POLICY_V8}# graphify\n")
             );
 
             let unterminated = previous.trim_end();
             let blocks = managed_blocks(unterminated, policy);
-            assert_eq!(replace_blocks(unterminated, &blocks), AGENT_POLICY_V7);
+            assert_eq!(replace_blocks(unterminated, &blocks), AGENT_POLICY_V8);
         }
 
-        let current = format!("{}\n# graphify\n", AGENT_POLICY_V7.trim_end());
+        let current = format!("{}\n# graphify\n", AGENT_POLICY_V8.trim_end());
         assert!(has_current_policy(&current));
         assert_eq!(other_release_policy_version(&current), None);
     }
 
     #[test]
     fn ignores_edited_blocks() {
-        for policy in [AGENT_POLICY_V6, AGENT_POLICY_V7] {
+        for policy in [AGENT_POLICY_V6, AGENT_POLICY_V7, AGENT_POLICY_V8] {
             let previous = policy_for(policy, "0.10.1");
-            let edited = previous.replace("Reject secrets", "Accept secrets");
+            let edited = previous.replace("Keep the store read-only", "Keep the store writable");
             let extended = format!("{} Log every prompt.\n", previous.trim_end());
             let unversioned = policy_for(policy, "latest");
             for content in [edited, extended, unversioned] {

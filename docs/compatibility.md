@@ -76,9 +76,11 @@ raises it, each release accepts the wiring that any release from 0.12 up to
 itself installed. `mem contract --skill-version` reports that range as
 `skill_compatibility.accepted_skill_versions`. Upgrading `mem` therefore needs
 `mem setup` only when the changelog says the floor rose, and `mem doctor`
-reports wiring in the range as `ok`; setup still refreshes the installed skill
-text, which teaches what later releases add. A skill newer than `mem`, one
-from before the floor, or any pre-release must match exactly.
+reports wiring in the range as `ok`; setup still installs the current
+release's skill, which teaches what later releases add, and replaces an older
+policy block, such as the version 7 block of 0.12 with the shorter version 8
+of 0.13. A skill newer than `mem`, one from before the floor, or any
+pre-release must match exactly.
 
 A copy of the floor release's skill, references, policy block, and hook
 command is kept in `crates/mem-cli/tests/fixtures/contract-floor/`, with its
@@ -101,9 +103,9 @@ skill, policy, or hook pins an older release, `update_command` is
 `mem setup <platform>`, which is preferred because the binary embeds the
 matching skill and setup replaces the policy block and session hook that an
 earlier release installed, including the policy version 6 blocks of 0.10 and
-0.11. When `mem` is older than the skill, `update_command` is null: upgrade
-`mem`, or restart the agent if `PATH` still resolves the older binary, rather
-than installing an older skill.
+0.11 and the version 7 blocks of 0.12. When `mem` is older than the skill,
+`update_command` is null: upgrade `mem`, or restart the agent if `PATH` still
+resolves the older binary, rather than installing an older skill.
 
 After the version, the gate checks the store: it fails with `not_found` (exit
 4) when the resolved root holds no store and with `compatibility` (exit 2)

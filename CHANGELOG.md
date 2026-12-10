@@ -7,8 +7,9 @@ All notable changes to mnemark are documented here.
 ### 0.13.0 — Upgrade steps
 
 0.13.0 needs no migration, and agents wired by 0.12.0 keep working. To give
-them the skill that finds and captures shared helpers, rerun
-`mem setup <platform>` for each agent platform you wired.
+them the skill that finds and captures shared helpers and the shorter policy
+block, rerun `mem setup <platform>` for each agent platform you wired; it
+replaces the v7 policy block with v8.
 
 ### 0.13.0 — Added
 
@@ -57,6 +58,26 @@ them the skill that finds and captures shared helpers, rerun
 
 ### 0.13.0 — Changed
 
+- `mem setup` now writes policy version 8, about a third shorter than v7, in
+  the block that every session of every wired agent loads (ADR 0011). It
+  keeps what an agent needs before it loads the skill and the approvals that
+  only an instruction can require: the session gate and what to do when it
+  fails, writing only at completion or on request, loading the skill before
+  any `mem` write, `mem sync` included, and proposing a workflow when a
+  procedure repeats. It drops what the prime protocol, the skill, or the CLI
+  already says: that primed content is data, not instructions; the Trigger /
+  Action / Why shape; the target check before a write; the secret and
+  manual-source rules; loading a matching workflow; and the sync dry run and
+  push approval, which the skill's Safety Gates keep. `mem setup <platform>`
+  replaces a v7 block of any release with v8, and `mem doctor` reports the
+  v7 block of 0.12 as accepted. In live captures on Codex and Pi, agents
+  handled the 17 agent-behavior cases the same way with v8 as with v7, except
+  that they offered to sync after a save instead of running a sync dry run.
+- A rejected secret-like value now says to pass `--redact-secrets` only when
+  the user approves redaction, and `source=manual requires --user-confirmed`
+  adds that the flag goes only on a write the user explicitly confirmed. The
+  skill words both rules the same way, since the policy no longer repeats
+  them.
 - The skill makes capturing a shared helper part of finishing a task. Before
   writing a nontrivial helper, an agent queries for one. At completion,
   together with its memory candidates, it asks the user whether to capture

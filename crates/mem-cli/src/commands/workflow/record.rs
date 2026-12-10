@@ -14,9 +14,7 @@ pub(super) fn record(app: &App, conn: &Connection, args: WorkflowRecordArgs) -> 
         )));
     }
     if args.source == "manual" && !args.user_confirmed {
-        return Err(mem_core::error::safety_violation(
-            "source=manual requires --user-confirmed",
-        ));
+        return Err(mem_core::error::manual_source_unconfirmed());
     }
     if args
         .note

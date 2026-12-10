@@ -114,8 +114,8 @@ Stores and bundles are plaintext. Secret scanning reduces accidental leakage
 but is not encryption, and bundle SHA-256 hashes prove integrity rather than
 publisher identity. Keep stores private, use disk/volume encryption when
 needed, and accept bundles only through a trusted channel. Secret-like values
-are rejected unless explicit redaction is intended; never silently weaken this
-gate.
+are rejected; pass `--redact-secrets` only when the user explicitly approves
+redaction, and never silently weaken this gate.
 
 ## Setup
 
@@ -176,8 +176,9 @@ mem save \
 ```
 
 Source establishes trust (`manual` > `agent` > `daily_retro` /
-`weekly_retro`); manual claims require `--user-confirmed`. Never save raw
-secrets, transient chat filler, or facts with no future utility.
+`weekly_retro`); a manual claim requires the user's explicit confirmation,
+which `--user-confirmed` records. Never save raw secrets, transient chat
+filler, or facts with no future utility.
 
 ## Recall and Query
 

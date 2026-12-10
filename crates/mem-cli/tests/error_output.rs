@@ -80,6 +80,13 @@ fn json_errors_classify_core_failures() {
             .expect("message")
             .contains("secret-like value detected in content (rule: github_token)")
     );
+    // Redaction changes what the store keeps, so the advice names approval.
+    assert!(
+        error["message"]
+            .as_str()
+            .expect("message")
+            .contains("pass --redact-secrets only when the user approves redaction")
+    );
 
     let usage = TestRepo::new("json-usage-error");
     usage.run(&["init"]);

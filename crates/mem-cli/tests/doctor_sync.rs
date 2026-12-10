@@ -181,7 +181,7 @@ fn doctor_reports_sqlite_integrity_failure() {
 }
 
 #[test]
-fn doctor_warns_when_v7_policy_content_has_drifted() {
+fn doctor_warns_when_v8_policy_content_has_drifted() {
     let store = TestRuntimeStore::new("doctor-policy-drift");
     store.run(&["init"]);
     let base = temp_path("doctor-policy-drift-base");
@@ -192,7 +192,7 @@ fn doctor_warns_when_v7_policy_content_has_drifted() {
     let target = base.join(".claude/CLAUDE.md");
     let drifted = fs::read_to_string(&target)
         .expect("policy")
-        .replace("Reject secrets by default", "Accept secrets by default");
+        .replace("Keep the store read-only", "Keep the store writable");
     fs::write(&target, drifted).expect("drift policy");
 
     let output = store.run(&[
@@ -209,7 +209,7 @@ fn doctor_warns_when_v7_policy_content_has_drifted() {
         policy["detail"]
             .as_str()
             .expect("detail")
-            .contains("drifted v7 policy")
+            .contains("drifted v8 policy")
     );
 
     fs::remove_dir_all(base).ok();

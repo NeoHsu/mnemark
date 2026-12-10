@@ -142,6 +142,17 @@ pub fn safety_violation_with_details(message: impl Into<String>, details: Value)
     detailed(ErrorCode::SafetyViolation, message, details)
 }
 
+/// The rejection of a `source=manual` write without `--user-confirmed`. The
+/// flag attests that the user confirmed the write, so the message says to pass
+/// it only then: an agent that reads only this error must not add the flag to
+/// get its own claim saved.
+pub fn manual_source_unconfirmed() -> Error {
+    safety_violation(
+        "source=manual requires --user-confirmed; pass it only after the user explicitly \
+         confirms this write",
+    )
+}
+
 pub fn usage(message: impl Into<String>) -> Error {
     classified(ErrorCode::Usage, message)
 }

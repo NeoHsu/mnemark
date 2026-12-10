@@ -526,6 +526,13 @@ pub fn strip_secrets(input: &str) -> Result<String> {
     Ok(scan_secrets(input).redacted)
 }
 
+/// What a rejected text write tells the agent. Redaction changes what the
+/// store keeps, so the message says to redact only with the user's approval:
+/// an agent that reads only this error must not pass the flag on its own.
+const REJECTED_WRITE: &str = "write rejected without exposing the value. Remove the secret or \
+     reword text that only resembles one; pass --redact-secrets only when the user approves \
+     redaction";
+
 fn rejection(field: &str, rules: &[&'static str], consequence: &str) -> anyhow::Error {
     error::safety_violation_with_details(
         format!(
@@ -539,12 +546,7 @@ fn rejection(field: &str, rules: &[&'static str], consequence: &str) -> anyhow::
 pub fn sanitize_secret_field(input: &str, field: &str, allow_redaction: bool) -> Result<String> {
     let scan = scan_secrets(input);
     if scan.found() && !allow_redaction {
-        return Err(rejection(
-            field,
-            &scan.rules,
-            "write rejected without exposing the value. Remove the secret, reword text that \
-             only resembles one, or pass --redact-secrets explicitly",
-        ));
+        return Err(rejection(field, &scan.rules, REJECTED_WRITE));
     }
     Ok(scan.redacted)
 }
@@ -556,12 +558,7 @@ pub fn sanitize_secret_json(value: &Value, field: &str, allow_redaction: bool) -
     let mut rules = Vec::new();
     let redacted = redact_json(value, &mut rules);
     if !rules.is_empty() && !allow_redaction {
-        return Err(rejection(
-            field,
-            &rules,
-            "write rejected without exposing the value. Remove the secret, reword text that \
-             only resembles one, or pass --redact-secrets explicitly",
-        ));
+        return Err(rejection(field, &rules, REJECTED_WRITE));
     }
     Ok(redacted)
 }

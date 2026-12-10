@@ -53,9 +53,7 @@ pub(crate) fn cmd_update(app: &App, args: UpdateArgs) -> Result<()> {
 
     let update_source = args.source.as_deref().unwrap_or(&old.source).to_string();
     if update_source == "manual" && !args.user_confirmed {
-        return Err(mem_core::error::safety_violation(
-            "source=manual requires --user-confirmed",
-        ));
+        return Err(mem_core::error::manual_source_unconfirmed());
     }
     if source_priority(&update_source) < source_priority(&old.source) {
         print_json(&json!({

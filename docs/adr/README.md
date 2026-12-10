@@ -16,3 +16,4 @@ load-bearing boundary exists.
 | [0008](0008-graph-reads-derive-in-memory.md) | Accepted | Focused priming and graph reads build a stale projection in memory, so they run under `--read-only` without writing the store |
 | [0009](0009-contract-floor-for-agent-wiring.md) | Accepted | A release accepts skills, policy blocks, and hooks back to a contract floor that rises only when older agent text breaks |
 | [0010](0010-find-artifacts-through-companion-memories.md) | Accepted | Store artifacts are the agent's shared tools; each is found through a companion memory that says when and how to use it |
+| [0011](0011-policy-holds-triggers-and-approvals.md) | Accepted | The always-loaded policy block keeps only triggers and approvals; the skill holds procedures, and CLI output adds caution but grants no permission |

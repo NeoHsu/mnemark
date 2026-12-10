@@ -83,9 +83,7 @@ impl SaveRequestV1 {
         }
         let scope = scope::resolve_write_scope(&self.scope)?;
         if self.source == "manual" && !self.user_confirmed {
-            return Err(error::safety_violation(
-                "source=manual requires --user-confirmed",
-            ));
+            return Err(error::manual_source_unconfirmed());
         }
         let name = sanitize_secret_field(&self.name, "name", self.redact_secrets)?;
         let description = self

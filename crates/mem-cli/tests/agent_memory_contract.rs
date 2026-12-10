@@ -186,6 +186,7 @@ fn secret_writes_are_rejected_unless_redaction_is_explicit() {
         "Action: require explicit confirmation.",
     ]);
     assert!(manual.contains("source=manual requires --user-confirmed"));
+    assert!(manual.contains("only after the user explicitly confirms this write"));
     repo.run(&[
         "save",
         "--name",

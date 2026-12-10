@@ -4,11 +4,11 @@
 //! of the release that installed them. Setup and doctor match the text around
 //! that version, so `mem setup` can replace what an earlier release
 //! installed. Releases 0.10.0 through 0.11.x wrote the v6 policy and a hook
-//! that ran `mem contract` before prime; later releases write the v7 policy
-//! and a hook that run the prime gate alone, and `policy.rs` and `hook.rs`
-//! still recognize the earlier forms. Changing the text around the version
-//! needs a new policy marker or hook command with its own upgrade path, as
-//! those forms have.
+//! that ran `mem contract` before prime; 0.12.x wrote the v7 policy and later
+//! releases write the shorter v8, each with a hook that runs the prime gate
+//! alone. `policy.rs` and `hook.rs` still recognize the earlier forms.
+//! Changing the text around the version needs a new policy marker or hook
+//! command with its own upgrade path, as those forms have.
 
 use super::contract_floor::CONTRACT_FLOOR;
 

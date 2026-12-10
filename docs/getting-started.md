@@ -117,9 +117,12 @@ directly or through a managed symlink. Gemini CLI and OpenCode receive policy
 prose but do not expose a supported skill directory.
 
 After upgrading `mem`, rerun setup for every platform you wired. It replaces
-the skill and updates the version that the policy block and the Claude Code
-hook pin; until then, their session gate reports the older skill and agents
-continue without memory. A release that changes the store schema also needs
+the skill and the policy block with those of the new release and updates the
+version that the Claude Code hook pins. Until then, agents keep the previous
+wiring, which the session gate accepts back to the contract floor (see
+[Agent skill lockstep](compatibility.md#agent-skill-lockstep)); with wiring
+from before the floor, the gate reports the older skill and agents continue
+without memory. A release that changes the store schema also needs
 `mem migrate --dry-run`, then `mem migrate`; see
 [Upgrade and rollback](production.md#upgrade-and-rollback).
 

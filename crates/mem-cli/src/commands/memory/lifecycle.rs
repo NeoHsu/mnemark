@@ -16,9 +16,7 @@ pub(crate) fn cmd_supersede(app: &App, args: SupersedeArgs) -> Result<()> {
         return Ok(());
     }
     if args.source == "manual" && !args.user_confirmed {
-        return Err(mem_core::error::safety_violation(
-            "source=manual requires --user-confirmed",
-        ));
+        return Err(mem_core::error::manual_source_unconfirmed());
     }
     if source_priority(&args.source) < source_priority(&old.source) {
         print_json(&json!({
@@ -102,9 +100,7 @@ pub(crate) fn cmd_delete(app: &App, args: DeleteArgs) -> Result<()> {
     let conn = app.conn()?;
     let old = resolve_mutation_memory(&conn, &args.name, &args.scope)?;
     if args.source == "manual" && !args.user_confirmed {
-        return Err(mem_core::error::safety_violation(
-            "source=manual requires --user-confirmed",
-        ));
+        return Err(mem_core::error::manual_source_unconfirmed());
     }
     if source_priority(&args.source) < source_priority(&old.source) {
         print_json(&json!({
