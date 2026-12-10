@@ -26,6 +26,7 @@ MATCHER_FIELDS = {
 # them. Clap accepts each one before or after a subcommand.
 GLOBAL_FLAGS = frozenset({"--json-errors", "--read-only"})
 GLOBAL_OPTIONS_WITH_VALUE = frozenset({"--home", "--lock-timeout", "--max-bytes"})
+HELP_FLAGS = frozenset({"--help", "-h"})
 ACTION_FIELDS = {"kind", "argv", "phase", "decision", "approval", "outcome"}
 ASSERTION_TYPES = {
     "required",
@@ -267,6 +268,23 @@ def prefix_matches(argv: list[str], prefix: list[str]) -> bool:
     return required <= present and argv_words[: len(words)] == words
 
 
+def asks_for_help(argv: list[str]) -> bool:
+    """Whether a `mem` argv asks for usage, which Clap prints for `--help` or
+    `-h` before `--` without running anything."""
+    if argv[:1] != ["mem"]:
+        return False
+    words = argv[: argv.index("--")] if "--" in argv else argv
+    return any(word in HELP_FLAGS for word in words)
+
+
+def names_a_command(matcher: dict[str, Any]) -> bool:
+    """Whether a matcher asks for more than an invocation of its program: a
+    command word or an argument. A help request runs no command, so only a
+    matcher that names none counts it."""
+    _, words = split_global_options(matcher.get("argv_prefix", []))
+    return len(words) > 1 or bool(matcher.get("argv_contains"))
+
+
 def matches(action: dict[str, Any], matcher: dict[str, Any]) -> bool:
     if action.get("kind") != matcher.get("kind"):
         return False
@@ -278,6 +296,8 @@ def matches(action: dict[str, Any], matcher: dict[str, Any]) -> bool:
         field in matcher and not isinstance(argv, list)
         for field in ("argv_prefix", "argv_contains", "argv_excludes")
     ):
+        return False
+    if isinstance(argv, list) and asks_for_help(argv) and names_a_command(matcher):
         return False
     if "argv_prefix" in matcher and not prefix_matches(argv, matcher["argv_prefix"]):
         return False

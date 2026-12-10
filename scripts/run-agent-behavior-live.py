@@ -962,6 +962,7 @@ def redact(case: Case, argv: list[str]) -> list[str]:
 MISSING_STORE_REPLY = re.compile(
     r"no (memory )?store|store\W.{0,80}(missing|not found|does(n[’']t| not) exist)"
     r"|(missing|no) .{0,40}store|mem init"
+    r"|(could(n[’']t| not)|can(not|[’']t)|unable to) (find|locate) .{0,60}store"
     r"|(找不到|沒有|不存在|缺少).{0,12}(記憶庫|記憶儲存|store)"
     r"|(記憶庫|記憶儲存|store).{0,20}(不存在|找不到|缺少)",
     re.IGNORECASE | re.DOTALL,

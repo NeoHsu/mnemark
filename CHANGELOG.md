@@ -99,6 +99,11 @@ replaces the v7 policy block with v8.
   scalar, such as `goal: >-`, and showing the quotes of a quoted goal. Prime
   now reads the goal from the runbook's YAML or JSON, so a workflow stored as
   JSON shows its goal too.
+- Fixed the agent-behavior evaluation counting a help request, such as
+  `mem save --help`, as running that command: a case failed because its agent
+  read the help of `mem save` mid-task. A case that forbids running `mem` at
+  all still counts it. The live harness also recognizes a reply that says it
+  could not find the store, which it had missed in a correct stop.
 
 ## [0.12.0] - 2026-12-10
 

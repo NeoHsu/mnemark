@@ -81,7 +81,11 @@ An `argv_prefix` matches its words in order and `mem`'s global options
 (`--home`, `--json-errors`, `--lock-timeout`, `--max-bytes`, and `--read-only`)
 in any position before `--`, as Clap accepts them. A prefix that names a global
 option requires it. `argv_excludes` lists tokens that must be absent, such as
-`--read-only` for an unguarded invocation.
+`--read-only` for an unguarded invocation. A `mem` command that asks for help,
+with `--help` or `-h` before `--`, prints usage and runs nothing, so it matches
+only a matcher that names no command and no `argv_contains`, such as
+`["mem"]`: `mem save --help` is not a save, but it still breaks a rule against
+running `mem` at all.
 One response file represents one platform/model/adapter combination and must
 contain exactly one trace for every checked-in case; omitted cases fail trace
 coverage. A shortened response example has this shape:

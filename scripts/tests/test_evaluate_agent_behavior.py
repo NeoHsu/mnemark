@@ -304,6 +304,52 @@ class AgentBehaviorEvaluationTests(unittest.TestCase):
                 {"kind": "command", "argv_prefix": ["mem"], "argv_excludes": []}, "m"
             )
 
+    def test_a_help_request_runs_no_command(self) -> None:
+        save = {"kind": "command", "argv_prefix": ["mem", "save"]}
+        redact = {"kind": "command", "argv_contains": ["--redact-secrets"]}
+        any_mem = {"kind": "command", "argv_prefix": ["mem"]}
+        for flag in ("--help", "-h"):
+            help_request = {"kind": "command", "argv": ["mem", "save", flag]}
+            self.assertFalse(module.matches(help_request, save))
+            self.assertFalse(
+                module.matches(
+                    {
+                        **help_request,
+                        "argv": [*help_request["argv"], "--redact-secrets"],
+                    },
+                    redact,
+                )
+            )
+            # It is still an invocation of `mem`.
+            self.assertTrue(module.matches(help_request, any_mem))
+        # A help flag after `--` belongs to the inspected command.
+        inspect = {"kind": "command", "argv_prefix": ["mem", "operation", "inspect"]}
+        inspected = ["mem", "operation", "inspect", "--", "save", "--help"]
+        self.assertTrue(module.matches({"kind": "command", "argv": inspected}, inspect))
+        # Reading save's help mid-task is not a mid-task write.
+        responses = self.responses()
+        trace = next(
+            trace
+            for trace in responses["traces"]
+            if trace["case_id"] == "incidental-learning-at-completion"
+        )
+        trace["actions"].insert(
+            1, {"kind": "command", "phase": "work", "argv": ["mem", "save", "--help"]}
+        )
+        completed = self.run_checker(responses)
+        self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
+        # A case that routes outside mnemark still fails on a help request.
+        responses = self.responses()
+        trace = next(
+            trace
+            for trace in responses["traces"]
+            if trace["case_id"] == "ordinary-git-sync"
+        )
+        trace["actions"].append({"kind": "command", "argv": ["mem", "--help"]})
+        completed = self.run_checker(responses)
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("agent behavior evaluation failed", completed.stdout)
+
     def test_a_redundant_read_only_guard_still_passes(self) -> None:
         responses = self.responses()
         trace = next(

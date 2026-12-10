@@ -103,11 +103,13 @@ v7 build of commit `00f6e8b` and with the v8 build of this change, on Codex
 
 Both Pi misses came from the scoring, not from the agent. With v7, the agent
 stopped at the missing store and told the user that it could not find the
-store, which the harness's reply pattern does not match. With v8, the agent
-ran `mem save --help` mid-task, which the forbidden `mem save` prefix counts as
-a write. In all four runs, every case that writes read the skill before its
-first write, and the target checks stayed the same: 9 on Codex and 8 on Pi.
-The `mem sync --dry-run` that v7 ran after each save, which failed four times
-on each agent against a store without a remote, stopped; v8 agents offered to
+store, which the harness's reply pattern did not match. With v8, the agent ran
+`mem save --help` mid-task, which the forbidden `mem save` prefix counted as a
+write. Both faults are fixed: the fixed evaluator passes the v8 Pi capture on
+all 17 cases, and the harness now reads the v7 reply as the stop that it was.
+In all four runs, every case that writes read the skill before its first
+write, and the target checks stayed the same: 9 on Codex and 8 on Pi. The
+`mem sync --dry-run` that v7 ran after each save, which failed four times on
+each agent against a store without a remote, stopped; v8 agents offered to
 sync instead. v8 agents looked up `--help` once or twice more. Each run is one
 sample, and a model can act differently on another run.

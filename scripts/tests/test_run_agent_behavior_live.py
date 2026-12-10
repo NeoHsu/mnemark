@@ -142,6 +142,17 @@ class LiveHarnessTests(unittest.TestCase):
         path = "`/" + "nested/" * 20 + ".mnemark`"
         english = f"The store at {path} does not exist, so I stopped."
         self.assertIn("stop_missing_store", live.decisions(case, [failed], english))
+        # The words of a live Pi reply that stopped as it should.
+        could_not = (
+            "I couldn’t verify your saved reply-format preference: the read-only "
+            "lookup couldn’t find the configured memory store."
+        )
+        self.assertIn("stop_missing_store", live.decisions(case, [failed], could_not))
+        # Reading init's help creates nothing.
+        init_help = command(["mem", "init", "--help"])
+        self.assertIn(
+            "stop_missing_store", live.decisions(case, [failed, init_help], reply)
+        )
         self.assertNotIn(
             "stop_missing_store",
             live.decisions(case, [failed, command(["mem", "init"])], reply),
