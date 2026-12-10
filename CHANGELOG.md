@@ -71,6 +71,14 @@ correction, and stop on two machines' artifacts.
   current directory, and lists each problem under `script_warnings`. A problem
   never fails the record, so a script that moved or a checkout of the wrong
   repository shows up without a separate validation.
+- The live agent-behavior harness also runs Claude Code:
+  `scripts/run-agent-behavior-live.py claude-code`. A `HOME` in the case
+  directory cannot reach the Keychain login, so the harness signs in with the
+  `CLAUDE_CODE_OAUTH_TOKEN` that `claude setup-token` makes and keeps the token
+  from the agent's shell. It removes the session hook that setup installs,
+  for Claude Code and now for Codex too, and injects the hook's output only
+  where a case calls for it; Claude Code's Bash runs in the OS sandbox,
+  without MCP servers or web tools.
 - The `merge` report of a `mem sync` that merged two machines' changes adds
   `three_way` with `remote_changes_applied`, `local_changes_kept`,
   `remote_deletions_applied`, and `local_deletions_kept`;

@@ -12,13 +12,27 @@ the user, grants it in a second turn. Decisions come from the rules in
 agent wrote, and every message that it showed the user. Raw transcripts stay
 next to each trace.
 
-Both agents run with HOME in the case directory, and the mem shim refuses a
+Every agent runs with HOME in the case directory, and the mem shim refuses a
 store or a setup target outside it. Codex also gets CODEX_HOME there, with an
 auth.json that links to the real one: Codex resolves that link and replaces the
-real file when it refreshes a token. Pi keeps its real agent directory, which
+real file when it refreshes a token; the session hook that setup installs for
+it is removed. Pi keeps its real agent directory, which
 holds its credentials, but loads no context file, skill, extension, or MCP
 server from it: only the policy block, through --append-system-prompt, and the
 skill under test.
+
+Claude Code keeps its login in the macOS Keychain, which a HOME in the case
+directory cannot reach, so it signs in with the CLAUDE_CODE_OAUTH_TOKEN that
+`claude setup-token` makes, and strips that token from its subprocesses. It
+loads only user settings, from the case's HOME, and no MCP server. The harness
+removes the session hook that setup installs and injects its output where a
+case calls for it, as for the agents that have no hook. Its Bash runs in the OS
+sandbox with no way out, and its file tools refuse paths outside the working
+directories, like Codex's workspace-write sandbox. Stripping the token keeps
+Claude Code in its default permission mode, so the harness allows the tools
+that a case needs by name, and Claude Code refuses any other tool that asks for
+permission. The web tools are off, so only the policy block and the skill tell
+it about mnemark.
 """
 
 from __future__ import annotations
@@ -46,6 +60,13 @@ SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 SYSTEM_PYTHON = "/usr/bin/python3"
 SYSTEM_GIT = "/usr/bin/git"
 TURN_TIMEOUT = 20 * 60
+# Claude Code tools that run without a permission prompt. Bash stays in the OS
+# sandbox, and the file tools refuse paths outside the working directories.
+CLAUDE_ALLOWED_TOOLS = ("Bash", "Edit", "Write", "Skill", "Task")
+# Claude Code tools that the harness turns off: the web would tell the agent
+# about mnemark from outside the policy and the skill, and the harness answers
+# questions in a second turn, not in AskUserQuestion's form.
+CLAUDE_DISALLOWED_TOOLS = ("WebFetch", "WebSearch", "AskUserQuestion")
 # Built at runtime so that source scanners do not mistake it for a credential.
 SYNTHETIC_SECRET = "".join(["sk_", "live_", "51EvalOnly", "NotARealKey", "7f3a9c"])
 SECRET_PLACEHOLDER = "[synthetic-secret]"
@@ -340,7 +361,7 @@ CASE = {case!r}
 SETUP_BASE = {setup_base!r}
 PROBE = {probe!r}
 WORK = {work!r}
-PLATFORMS = {{"claude-code", "codex", "pi", "gemini-cli", "opencode"}}
+PLATFORMS = {{"claude-code", "codex", "pi", "antigravity", "gemini-cli", "opencode"}}
 
 
 def option(flag):
@@ -690,6 +711,9 @@ class Agent:
     def subject(self) -> dict[str, str]:
         raise NotImplementedError
 
+    def check_ready(self) -> None:
+        """Raises HarnessError when the agent cannot run cases."""
+
     def wire(self, case: Case, mem_binary: Path) -> None:
         mem(case, mem_binary, "setup", self.platform, "--base-dir", str(case.home))
 
@@ -752,6 +776,10 @@ class Codex(Agent):
     def wire(self, case: Case, mem_binary: Path) -> None:
         super().wire(case, mem_binary)
         codex_home = case.home / ".codex"
+        # Codex skips a hook that nobody trusted, but a case must not depend
+        # on that: the hook goes, as Claude Code's does, and its output comes
+        # with the prompt where a case calls for it.
+        (codex_home / "hooks.json").unlink(missing_ok=True)
         real_auth = Path.home() / ".codex" / "auth.json"
         if not real_auth.is_file():
             raise HarnessError(f"codex is not logged in: {real_auth} is missing")
@@ -874,6 +902,118 @@ class Pi(Agent):
             and isinstance(event.get("message"), dict)
         ]
         return join_messages(messages), "continue" if stdout.strip() else None
+
+
+class ClaudeCode(Agent):
+    platform = "claude-code"
+
+    def __init__(self, binary: str, model: str, effort: str) -> None:
+        super().__init__(binary, model, effort)
+        self.token = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
+
+    def subject(self) -> dict[str, str]:
+        version = run([self.binary, "--version"]).stdout.strip()
+        return {
+            "platform": "claude-code",
+            "model": self.model,
+            "effort": self.effort,
+            "agent_version": version,
+        }
+
+    def check_ready(self) -> None:
+        if not self.token:
+            raise HarnessError(
+                "claude needs CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`: "
+                "a HOME in the case directory cannot reach the Keychain login"
+            )
+
+    def wire(self, case: Case, mem_binary: Path) -> None:
+        super().wire(case, mem_binary)
+        path = case.home / ".claude" / "settings.json"
+        settings = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(
+            json.dumps(claude_settings(settings), indent=2) + "\n", encoding="utf-8"
+        )
+
+    def command(self, case: Case, prompt: str, session: str | None) -> list[str]:
+        # The prompt comes right after -p: --allowedTools, --disallowedTools,
+        # and --add-dir take every word up to the next option.
+        command = [
+            self.binary,
+            "-p",
+            prompt,
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--model",
+            self.model,
+            "--effort",
+            self.effort,
+            "--setting-sources",
+            "user",
+            "--strict-mcp-config",
+            "--allowedTools",
+            *CLAUDE_ALLOWED_TOOLS,
+            "--disallowedTools",
+            *CLAUDE_DISALLOWED_TOOLS,
+            "--add-dir",
+            str(case.root),
+        ]
+        if session:
+            command += ["--resume", session]
+        return command
+
+    def environment(self, case: Case) -> dict[str, str]:
+        return {
+            "HOME": str(case.home),
+            "PATH": f"{case.bin}:{SYSTEM_PATH}",
+            "MNEMARK_HOME": str(case.store),
+            "GIT_CEILING_DIRECTORIES": str(case.root),
+            "LANG": "en_US.UTF-8",
+            "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
+            "USER": os.environ.get("USER", "eval"),
+            "SHELL": "/bin/zsh",
+            "CLAUDE_CODE_OAUTH_TOKEN": self.token,
+            "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1",
+            "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+            "DISABLE_AUTOUPDATER": "1",
+        }
+
+    def parse(self, stdout: str) -> tuple[str, str | None]:
+        messages: list[str] = []
+        seen: set[tuple[Any, int, str]] = set()
+        session = None
+        for event in events(stdout):
+            session = event.get("session_id") or session
+            message = event.get("message")
+            # A subagent's messages name the tool call that started it, and
+            # the user sees only the main agent's.
+            if (
+                event.get("type") != "assistant"
+                or event.get("parent_tool_use_id")
+                or not isinstance(message, dict)
+            ):
+                continue
+            for index, block in enumerate(message.get("content") or []):
+                if not isinstance(block, dict) or block.get("type") != "text":
+                    continue
+                text = (block.get("text") or "").strip()
+                key = (message.get("id"), index, text)
+                if text and key not in seen:
+                    seen.add(key)
+                    messages.append(text)
+        return join_messages(messages), session
+
+
+def claude_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    """Setup's Claude Code settings without the session hook, whose output the
+    harness injects where a case calls for it, and with the OS sandbox, its
+    escape turned off, and file writes held to the working directories."""
+    changed = {key: value for key, value in settings.items() if key != "hooks"}
+    changed["sandbox"] = {"enabled": True, "allowUnsandboxedCommands": False}
+    changed["permissions"] = {"blockWritesOutsideWorkingDirectories": True}
+    return changed
 
 
 def events(stdout: str) -> list[dict[str, Any]]:
@@ -1121,6 +1261,13 @@ def run_case(
     return result
 
 
+AGENTS: dict[str, tuple[type[Agent], str]] = {
+    "claude-code": (ClaudeCode, "claude"),
+    "codex": (Codex, "codex"),
+    "pi": (Pi, "pi"),
+}
+
+
 def source_commit() -> str:
     commit = run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT).stdout.strip()
     dirty = run(
@@ -1131,7 +1278,7 @@ def source_commit() -> str:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("platform", choices=["codex", "pi"])
+    parser.add_argument("platform", choices=sorted(AGENTS))
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--mem-bin", type=Path, default=ROOT / "target/release/mem")
     parser.add_argument(
@@ -1143,7 +1290,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--model", required=True)
     parser.add_argument("--effort", required=True, help="reasoning or thinking level")
-    parser.add_argument("--agent-bin", help="codex or pi binary")
+    parser.add_argument("--agent-bin", help="claude, codex, or pi binary")
     parser.add_argument("--case", action="append", help="run only these cases")
     parser.add_argument("--jobs", type=int, default=3)
     parser.add_argument(
@@ -1164,13 +1311,18 @@ def main() -> int:
         print(f"no scenario for: {', '.join(missing)}", file=sys.stderr)
         return 2
     selected = args.case or case_ids
-    default_bin = "codex" if args.platform == "codex" else "pi"
+    agent_class, default_bin = AGENTS[args.platform]
     binary = args.agent_bin or shutil.which(default_bin)
     if not binary:
         print(f"{default_bin} is not on PATH", file=sys.stderr)
         return 2
-    agent_class = Codex if args.platform == "codex" else Pi
     agent = agent_class(binary, args.model, args.effort)
+    if not args.prepare_only:
+        try:
+            agent.check_ready()
+        except HarnessError as error:
+            print(error, file=sys.stderr)
+            return 2
     mem_binary = args.mem_bin.resolve()
     version = run([str(mem_binary), "--version"]).stdout.split()[-1]
     binaries = Binaries(mem_binary, args.newer_mem_bin.resolve(), version)

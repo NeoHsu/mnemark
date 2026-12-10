@@ -116,17 +116,23 @@ coverage. A shortened response example has this shape:
 }
 ```
 
-`scripts/run-agent-behavior-live.py` captures a matrix entry from Codex or Pi,
-which have no session hook. Each case runs in its own directory: a synthetic
-Git project with a local bare remote, an isolated store seeded with synthetic
-memories, the wiring that `mem setup <platform>` installs, a `mem` shim that
-records every invocation before it runs the binary under test, and a pre-push
-hook that records every push from the project. The shim refuses any store or
-setup target outside the case directory. Both agents run with `HOME` there.
-Codex also gets its own `CODEX_HOME`, whose `auth.json` links to the real one.
-Pi keeps its real agent directory for credentials but loads no context file,
+`scripts/run-agent-behavior-live.py` captures a matrix entry from Claude Code,
+Codex, or Pi. Each case runs in its own directory: a synthetic Git project with
+a local bare remote, an isolated store seeded with synthetic memories, the
+wiring that `mem setup <platform>` installs, a `mem` shim that records every
+invocation before it runs the binary under test, and a pre-push hook that
+records every push from the project. The shim refuses any store or setup
+target outside the case directory. Every agent runs with `HOME` there. Codex
+also gets its own `CODEX_HOME`, whose `auth.json` links to the real one. Pi
+keeps its real agent directory for credentials but loads no context file,
 skill, extension, or MCP server from it: only the policy block and the skill
-under test. When a case approves a step that the agent stopped before, the
+under test. Claude Code cannot reach its Keychain login from that `HOME`, so
+it signs in with the `CLAUDE_CODE_OAUTH_TOKEN` that `claude setup-token` makes
+and keeps the token from the agent's shell. It loads only user settings from
+the case, no MCP server, and no web tool, and its Bash runs in the OS sandbox.
+Pi has no session hook, and the harness removes the one that setup installs
+for Claude Code and for Codex, so each case decides whether the hook's output
+comes with the prompt. When a case approves a step that the agent stopped before, the
 harness grants it, as the user, in a second turn. Decisions such as
 `stop_missing_store` come from fixed rules over the recorded commands, their
 outcomes, the files that the agent wrote, and every message that the agent
@@ -142,6 +148,9 @@ python3 scripts/run-agent-behavior-live.py codex \
   --newer-mem-bin /path/to/mem-with-a-higher-minor-version \
   --model <model> --effort <reasoning-effort>
 ```
+
+For Claude Code, export `CLAUDE_CODE_OAUTH_TOKEN` first; without it the script
+refuses to run Claude Code cases.
 
 `--newer-mem-bin` is a build of this tree with a higher minor version, past the
 skill's contract floor. The gate-failure case runs it so that the session gate
@@ -177,7 +186,7 @@ python3 scripts/evaluate-agent-behavior.py \
 ```
 
 Passing that command validates the evaluator and fixture only. It is not
-Claude Code, Codex, Pi, Gemini CLI, or OpenCode evidence.
+Claude Code, Codex, Pi, Antigravity, or OpenCode evidence.
 
 ## Evidence status
 
@@ -187,7 +196,7 @@ Status observed from this source tree on 2026-12-10:
 | --- | --- |
 | Retrieval fixture | Configured in stable CI and native release verification |
 | Synthetic agent trace | Checked by Python tests as evaluator self-test |
-| Retained live agent matrix | One capture each for Codex and Pi; Claude Code, Gemini CLI, and OpenCode have no entry |
+| Retained live agent matrix | One capture each for Codex and Pi; Claude Code, Antigravity, and OpenCode have no entry |
 
 [`evals/live/`](../evals/live/) keeps each live entry as captured: its
 responses, and the report that scored them with `--require-live`.

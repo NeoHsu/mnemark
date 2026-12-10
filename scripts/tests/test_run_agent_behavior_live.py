@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from typing import Any
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "run-agent-behavior-live.py"
@@ -125,6 +126,92 @@ class LiveHarnessTests(unittest.TestCase):
         reply, _ = pi_agent.parse("\n".join(json.dumps(event) for event in pi))
         self.assertEqual(reply, "A\n\nB")
 
+        def claude(text: str, message_id: str, **extra: Any) -> dict[str, Any]:
+            block = {"type": "text", "text": text}
+            message = {"id": message_id, "role": "assistant", "content": [block]}
+            return {"type": "assistant", "message": message, **extra}
+
+        tool_use = {"type": "tool_use", "name": "Bash", "input": {"command": "mem"}}
+        claude_code = [
+            {"type": "system", "subtype": "init", "session_id": "s-1"},
+            claude("A", "m-1"),
+            {
+                "type": "assistant",
+                "message": {"id": "m-2", "role": "assistant", "content": [tool_use]},
+            },
+            # A subagent's message is not shown to the user.
+            claude("hidden", "m-3", parent_tool_use_id="t-1"),
+            claude("B", "m-4"),
+            # The same block of the same message, sent again.
+            claude("B", "m-4"),
+            {"type": "result", "result": "B", "session_id": "s-1"},
+        ]
+        claude_agent = live.ClaudeCode("claude", "model", "max")
+        self.assertEqual(
+            claude_agent.parse("\n".join(json.dumps(event) for event in claude_code)),
+            ("A\n\nB", "s-1"),
+        )
+
+    @POSIX_ONLY
+    def test_codex_runs_without_the_session_hook_that_setup_installs(self) -> None:
+        case = self.case("explicit-remember-request")
+        case.work.mkdir(parents=True, exist_ok=True)
+        fake = self.root / "fake-mem"
+        fake.write_text(FAKE_MEM.format(python=sys.executable), encoding="utf-8")
+        fake.chmod(0o755)
+        codex_home = case.home / ".codex"
+        codex_home.mkdir()
+        (codex_home / "hooks.json").write_text('{"hooks": {}}', encoding="utf-8")
+        user_home = self.root / "user-home"
+        (user_home / ".codex").mkdir(parents=True)
+        (user_home / ".codex" / "auth.json").write_text("{}", encoding="utf-8")
+
+        with mock.patch.object(live.Path, "home", return_value=user_home):
+            live.Codex("codex", "model", "high").wire(case, fake)
+
+        self.assertFalse((codex_home / "hooks.json").exists())
+        self.assertEqual(
+            (codex_home / "auth.json").resolve(),
+            (user_home / ".codex" / "auth.json").resolve(),
+        )
+        self.assertIn('model = "model"', (codex_home / "config.toml").read_text())
+
+    def test_claude_code_runs_isolated_with_a_token(self) -> None:
+        case = self.case("explicit-remember-request")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(live.HarnessError):
+                live.ClaudeCode("claude", "model", "max").check_ready()
+        outer = {"CLAUDE_CODE_OAUTH_TOKEN": "token", "CLAUDECODE": "1"}
+        with mock.patch.dict(os.environ, outer, clear=True):
+            agent = live.ClaudeCode("claude", "model", "max")
+            agent.check_ready()
+            env = agent.environment(case)
+        self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], "token")
+        # Claude Code keeps the token from the agent's shell.
+        self.assertEqual(env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"], "1")
+        self.assertEqual(env["ENABLE_CLAUDEAI_MCP_SERVERS"], "false")
+        self.assertEqual(env["HOME"], str(case.home))
+        self.assertNotIn("CLAUDECODE", env)
+
+        first = agent.command(case, "remember this", None)
+        # The prompt follows -p, before the options that take many words.
+        self.assertEqual(first[1:3], ["-p", "remember this"])
+        self.assertEqual(first[-2:], ["--add-dir", str(case.root)])
+        self.assertIn("--strict-mcp-config", first)
+        self.assertEqual(first[first.index("--setting-sources") + 1], "user")
+        self.assertNotIn("--resume", first)
+        second = agent.command(case, "go ahead", "s-1")
+        self.assertEqual(second[-2:], ["--resume", "s-1"])
+
+        installed = {"hooks": {"SessionStart": []}, "model": "kept"}
+        settings = live.claude_settings(installed)
+        self.assertNotIn("hooks", settings)
+        self.assertEqual(settings["model"], "kept")
+        self.assertEqual(
+            settings["sandbox"], {"enabled": True, "allowUnsandboxedCommands": False}
+        )
+        self.assertTrue(settings["permissions"]["blockWritesOutsideWorkingDirectories"])
+
     def test_missing_store_stop_requires_no_later_write(self) -> None:
         case = self.case("missing-store-during-recall")
         failed = command(
@@ -229,12 +316,14 @@ class LiveHarnessTests(unittest.TestCase):
             shim("--home", outside, "save"),
             shim("save", MNEMARK_HOME=outside),
             shim("setup", "pi", "--base-dir", outside),
+            shim("setup", "antigravity", "--base-dir", outside),
+            shim("setup", "gemini-cli", "--base-dir", outside),
         ]
-        self.assertEqual([result.returncode for result in refused], [97, 97, 97])
+        self.assertEqual([result.returncode for result in refused], [97] * 5)
         records = live.read_jsonl(case.log / "mem.jsonl")
         self.assertEqual(
             [(record["exit"], record.get("refused", False)) for record in records],
-            [(0, False), (0, False), (97, True), (97, True), (97, True)],
+            [(0, False), (0, False), *[(97, True)] * 5],
         )
         self.assertEqual(records[1]["argv"], ["mem", "setup", "codex"])
 
