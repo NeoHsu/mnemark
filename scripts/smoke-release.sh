@@ -78,9 +78,9 @@ cp "$MEM_BIN" "$install_bin"
 	json_error="$(MNEMARK_HOME="$runtime_home" "$install_bin" --json-errors query "smoke" --limit 10001 2>&1)"
 	json_status=$?
 	set -e
-	((json_status != 0))
+	((json_status == 2))
 	[[ "$json_error" == *'"status":"error"'* ]]
-	[[ "$json_error" == *'"code":"command_failed"'* ]]
+	[[ "$json_error" == *'"code":"usage"'* ]]
 	MNEMARK_HOME="$runtime_home" "$install_bin" save \
 		--name smoke_target \
 		--content "graph traversal target content" \
