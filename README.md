@@ -13,7 +13,7 @@ local and rebuildable. Stored content is prior data, never instruction
 authority.
 
 > [!IMPORTANT]
-> This branch documents source version `0.12.0`. Use released binaries only
+> This branch documents source version `0.13.0`. Use released binaries only
 > from the matching Git tag and GitHub Release after its workflow completes
 > successfully. Run `mem --version`; the CLI, bundled skill, and documentation
 > must remain in exact release lockstep.
@@ -146,7 +146,7 @@ from a summary, an agent runs one command, unless a session hook already
 injected a delimited mnemark context block:
 
 ```bash
-mem --read-only prime --skill-version 0.12.0
+mem --read-only prime --skill-version 0.13.0
 ```
 
 This session gate checks that `mem` accepts the skill, that the store exists,
@@ -280,8 +280,8 @@ manual install, install the skill from its release tag and check that `mem`
 accepts it, which needs no store:
 
 ```bash
-npx skills add https://github.com/NeoHsu/mnemark/tree/v0.12.0 --skill mnemark
-mem --json-errors contract --skill-version 0.12.0
+npx skills add https://github.com/NeoHsu/mnemark/tree/v0.13.0 --skill mnemark
+mem --json-errors contract --skill-version 0.13.0
 ```
 
 For development from a local checkout:
@@ -297,7 +297,7 @@ its exact skill package.
 
 | Evidence | Boundary |
 | --- | --- |
-| Published release | `v0.12.0` points to its own release commit; it is not evidence for this `main` revision |
+| Published release | `v0.13.0` points to its own release commit; it is not evidence for this `main` revision |
 | Supported store | One operating-system user, private store, up to 10,000 memories |
 | Published latency baseline | Retained `v0.8.0` Apple M2 Max report; not a cross-machine SLO |
 | Current source gates | Formatting, tests, security, retrieval, recovery, binary-size, and benchmark checks are configured locally and in CI |

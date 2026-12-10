@@ -56,7 +56,7 @@ history/current-tree gitleaks gate remains independently reproducible.
 
 ### No at-rest encryption
 
-Source version 0.12 does not use SQLCipher and does not encrypt bundle archives. Protect runtime stores and bundles with full-disk encryption, an encrypted private volume, or an encrypted transport appropriate to the host. Do not place a store in a public repository or shared directory.
+Source version 0.13 does not use SQLCipher and does not encrypt bundle archives. Protect runtime stores and bundles with full-disk encryption, an encrypted private volume, or an encrypted transport appropriate to the host. Do not place a store in a public repository or shared directory.
 
 Adding database encryption requires a separately reviewed key-management design covering non-interactive agents, recovery, rotation, migration, bundle export, and multi-machine sync. It must not silently derive a key from weak local metadata.
 
@@ -70,7 +70,7 @@ Pattern scanning catches common credentials and rejects or explicitly redacts th
 
 ### Platform permissions differ
 
-Unix modes are enforced and checked. Source version 0.12 cannot prove an equivalent user-only ACL on Windows, and `mem doctor` reports that limitation. Restrict store and bundle locations to the current user with Windows ACL tooling.
+Unix modes are enforced and checked. Source version 0.13 cannot prove an equivalent user-only ACL on Windows, and `mem doctor` reports that limitation. Restrict store and bundle locations to the current user with Windows ACL tooling.
 
 ### No workflow sandbox
 

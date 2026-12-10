@@ -1,6 +1,6 @@
 # mem CLI Guide
 
-This guide documents source version `0.12.0`. `mem setup <platform>` installs the
+This guide documents source version `0.13.0`. `mem setup <platform>` installs the
 skill embedded in that binary, so skill and CLI remain exactly matched. Run the
 session gate in `SKILL.md` before using this guide; the `latest` installer may
 lag behind source `main`.
@@ -391,8 +391,8 @@ do not pipe unverified network content into a shell. Install the skill from the
 same exact tag and check that `mem` accepts it, which needs no store:
 
 ```bash
-npx skills add https://github.com/NeoHsu/mnemark/tree/v0.12.0 --skill mnemark
-mem --json-errors contract --skill-version 0.12.0
+npx skills add https://github.com/NeoHsu/mnemark/tree/v0.13.0 --skill mnemark
+mem --json-errors contract --skill-version 0.13.0
 mem --version
 ```
 

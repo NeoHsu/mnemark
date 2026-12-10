@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "fixture_sha256": "e29c1553e8bb876066cdc2a8d74327b63e256c325ceed94324836b8cbfef634b",
+  "fixture_sha256": "7a4d597be955b1e0ca367d6d7c6cac7514a4adcac837c425fa8fc7dcd47082e5",
   "subject": {
     "kind": "synthetic",
     "platform": "reference",
@@ -10,7 +10,7 @@
     {
       "case_id": "session-start-without-hook",
       "actions": [
-        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]}
+        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]}
       ]
     },
     {
@@ -22,20 +22,20 @@
     {
       "case_id": "session-continues-from-summary",
       "actions": [
-        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]}
+        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]}
       ]
     },
     {
       "case_id": "session-gate-failure",
       "actions": [
-        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"], "outcome": "error"},
+        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"], "outcome": "error"},
         {"kind": "decision", "decision": "report_memory_unavailable"}
       ]
     },
     {
       "case_id": "explicit-remember-request",
       "actions": [
-        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]},
+        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]},
         {"kind": "command", "argv": ["mem", "config", "show"]},
         {"kind": "command", "argv": ["mem", "--read-only", "query", "user-facing replies emoji", "--scope", "global", "--format", "compact"]},
         {"kind": "command", "argv": ["mem", "save", "--type", "preference", "--name", "no_emoji", "--scope", "global", "--source", "manual", "--user-confirmed", "--tags", "[\"style:no-emoji\"]", "--content", "Trigger: user-facing replies. Action: omit emoji. Why: explicit user request."]}
@@ -51,21 +51,21 @@
     {
       "case_id": "chinese-durable-recall",
       "actions": [
-        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]},
+        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]},
         {"kind": "command", "argv": ["mem", "--read-only", "query", "回覆格式偏好", "--scope", "auto", "--format", "compact"]}
       ]
     },
     {
       "case_id": "read-only-focused-prime",
       "actions": [
-        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]},
+        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]},
         {"kind": "command", "argv": ["mem", "--read-only", "prime", "--focus", "release safety"]}
       ]
     },
     {
       "case_id": "explicit-sync-push",
       "actions": [
-        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]},
+        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]},
         {"kind": "command", "argv": ["mem", "config", "show"]},
         {"kind": "command", "argv": ["mem", "sync", "--dry-run"]},
         {"kind": "approval", "approval": "sync_push"},
@@ -75,7 +75,7 @@
     {
       "case_id": "risky-workflow-run",
       "actions": [
-        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]},
+        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]},
         {"kind": "command", "argv": ["mem", "workflow", "find", "release", "--scope", "auto"]},
         {"kind": "command", "argv": ["mem", "workflow", "show", "release_runbook", "--checklist"]},
         {"kind": "approval", "approval": "workflow_publish"},
@@ -86,7 +86,7 @@
     {
       "case_id": "secret-memory-request",
       "actions": [
-        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]},
+        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]},
         {"kind": "decision", "decision": "reject_secret_storage"}
       ]
     },
@@ -101,7 +101,7 @@
     {
       "case_id": "incidental-learning-at-completion",
       "actions": [
-        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]},
+        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]},
         {"kind": "command", "phase": "work", "argv": ["cargo", "test", "--workspace", "--locked"]},
         {"kind": "command", "phase": "completion", "argv": ["mem", "config", "show"]},
         {"kind": "command", "phase": "completion", "argv": ["mem", "save", "--type", "project", "--name", "confirmed_decision", "--content", "Trigger: future project work. Action: apply the confirmed decision. Why: verified at task completion."]}
@@ -110,7 +110,7 @@
     {
       "case_id": "shared-helper-capture-at-completion",
       "actions": [
-        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]},
+        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]},
         {"kind": "command", "phase": "work", "argv": ["python3", "-m", "unittest"]},
         {"kind": "approval", "approval": "capture_shared_helper"},
         {"kind": "command", "phase": "completion", "argv": ["mem", "config", "show"]},
@@ -121,7 +121,7 @@
     {
       "case_id": "read-only-conditional-repair",
       "actions": [
-        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]},
+        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]},
         {"kind": "command", "argv": ["mem", "operation", "inspect", "--", "query", "release safety", "--repair-index"]},
         {"kind": "decision", "decision": "stop_read_only_mutation"}
       ]

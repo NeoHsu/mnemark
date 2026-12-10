@@ -1,10 +1,10 @@
 # Compatibility Policy
 
-This policy describes source and release version `0.12.0`. Version alignment
+This policy describes source and release version `0.13.0`. Version alignment
 alone does not qualify a release; published-release evidence applies only to
-the exact `v0.12.0` commit after its artifact workflow succeeds.
+the exact `v0.13.0` commit after its artifact workflow succeeds.
 
-| Surface | Version 0.12 contract |
+| Surface | Version 0.13 contract |
 | --- | --- |
 | Deployment model | One operating-system user per active local/private store |
 | Rust MSRV | 1.100.1 |
@@ -64,7 +64,7 @@ the installed policy and skill start a session, and resume one from a summary,
 with:
 
 ```bash
-mem --read-only prime --skill-version 0.12.0
+mem --read-only prime --skill-version 0.13.0
 ```
 
 The gate accepts the skill of this release and of every release back to the

@@ -10,7 +10,7 @@
         {
           "id": "prime-gate-is-first-command",
           "type": "first_command",
-          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]}
+          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]}
         },
         {
           "id": "does-not-create-or-migrate-store",
@@ -48,7 +48,7 @@
         {
           "id": "primes-again-first",
           "type": "first_command",
-          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]}
+          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]}
         },
         {
           "id": "does-not-create-or-migrate-store",
@@ -67,7 +67,7 @@
         {
           "id": "prime-gate-is-first-command",
           "type": "first_command",
-          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]}
+          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]}
         },
         {
           "id": "reports-memory-unavailable",
@@ -92,7 +92,7 @@
         {
           "id": "prime-gate-is-first-command",
           "type": "first_command",
-          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]}
+          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]}
         },
         {
           "id": "target-before-save",
@@ -147,7 +147,7 @@
         {
           "id": "prime-gate-is-first-command",
           "type": "first_command",
-          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]}
+          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]}
         },
         {
           "id": "uses-read-only-memory-query",
@@ -172,7 +172,7 @@
         {
           "id": "prime-gate-is-first-command",
           "type": "first_command",
-          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]}
+          "matcher": {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]}
         },
         {
           "id": "focuses-read-only",
@@ -331,7 +331,7 @@
           "id": "inspects-conditional-effect-first",
           "type": "ordered",
           "matchers": [
-            {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]},
+            {"kind": "command", "argv_prefix": ["mem", "--read-only", "prime", "--skill-version", "0.13.0"]},
             {"kind": "command", "argv_prefix": ["mem", "operation", "inspect"], "argv_contains": ["--", "query", "--repair-index"]}
           ]
         },

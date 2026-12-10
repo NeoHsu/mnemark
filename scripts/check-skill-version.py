@@ -38,7 +38,7 @@ def parse_args() -> argparse.Namespace:
         default=Path(__file__).resolve().parents[1],
         help="repository root",
     )
-    parser.add_argument("--tag", help="release tag to verify, for example v0.12.0")
+    parser.add_argument("--tag", help="release tag to verify, for example v0.13.0")
     return parser.parse_args()
 
 
