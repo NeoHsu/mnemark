@@ -314,13 +314,20 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   absent value (`<token>`, `YOUR_API_KEY`, `null`, `********`), a quantity,
   text in a non-Latin script, and a plain word that begins a sentence are no
   longer secrets. A plain word still counts after `=`, inside quotes, or alone
-  on its line, so `password=hunter2` and a YAML `password: swordfish` are
-  rejected as before. Provider token formats must start at a word boundary,
+  on its line, so a YAML `password: swordfish`, or the same word assigned
+  with `=`, is rejected as before. Provider token formats must start at a word boundary,
   and an `sk-` or `Bearer` token must look generated. Detection is otherwise
   unchanged and writes still reject by default.
 
 ### 0.12.0 — Fixed
 
+- Fixed a tag run of the release workflow succeeding without publishing a
+  release. GitHub Actions drops a job output that holds text it masks as a
+  credential, such as a `password` assigned with `=` or `Bearer` and a value;
+  when the release notes held such text, the plan output was dropped and every
+  build and publish job was skipped. The run now fails unless `host` publishes
+  the release, and `scripts/check-release-metadata.py` rejects release notes
+  with the patterns seen masked.
 - Fixed `mem graph ingest --redact-secrets` writing the unredacted evidence of
   a pending edge into its ambiguity record, where `mem ambiguity list` showed
   it and the store kept it. The edge itself was redacted.
@@ -338,10 +345,11 @@ back, see [Upgrade and rollback](docs/production.md#upgrade-and-rollback).
   share only the Trigger / Action / Why format. Saving the README example and
   then the getting-started example was held back with a score of `0.81`.
 - Fixed writes being rejected as secret-like for ordinary text:
-  `token: approximately 8k`, `password=${DB_PASSWORD}`,
+  `token: approximately 8k`, a `password` set to `${DB_PASSWORD}`,
   `API_KEY=$OPENAI_API_KEY`, `access_token: null`, `secret: 一律放 1Password`,
-  `Bearer authentication-with-refresh`, and words that contain `sk-`, such as
-  `task-runner-configuration` and `risk-assessment-checklist`.
+  `Bearer` followed by a phrase such as `authentication-with-refresh`, and
+  words that contain `sk-`, such as `task-runner-configuration` and
+  `risk-assessment-checklist`.
 - Fixed a save without `--force` failing with `Syntax Error` when its content
   held a dangling operator word, such as `IN PROGRESS`, `AND, OR, NOT`, or a
   sentence that ends in `OR`.

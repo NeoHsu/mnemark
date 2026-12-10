@@ -22,6 +22,12 @@ VERSIONED_DOCS = (
 )
 WORKSPACE_PACKAGES = ("mnemark", "mem-core")
 
+# GitHub Actions masks text that looks like a credential and drops a job output
+# that holds any; the release notes reach the publish jobs in one, so the run
+# then skips every build and publish job. The service sends its patterns to the
+# runner, so these are the ones seen masked in a release run, not its full list.
+MASKED_BY_ACTIONS = re.compile(r"(?i)password=\S+|\bbearer\s+\S+")
+
 
 def read_text(path: pathlib.Path, errors: list[str]) -> str:
     try:
@@ -42,6 +48,24 @@ def command_output(command: list[str], errors: list[str]) -> str:
         errors.append(f"command failed ({' '.join(command)}): {detail}")
         return ""
     return completed.stdout
+
+
+def release_notes(changelog: str, *headings: str) -> str:
+    """The changelog section under the first line that starts with a heading."""
+    lines = changelog.splitlines()
+    for index, line in enumerate(lines):
+        if line.startswith(headings):
+            section = lines[index + 1 :]
+            end = next(
+                (
+                    number
+                    for number, text in enumerate(section)
+                    if text.startswith("## [")
+                ),
+                len(section),
+            )
+            return "\n".join(section[:end])
+    return ""
 
 
 def main() -> int:
@@ -108,6 +132,16 @@ def main() -> int:
             f"CHANGELOG.md has neither a dated {version} release heading nor "
             f"{unreleased_heading!r}"
         )
+
+    if version:
+        notes = release_notes(changelog, release_prefix, unreleased_heading)
+        for match in MASKED_BY_ACTIONS.finditer(notes):
+            masked = " ".join(match.group().split()).rstrip("`'\",.;:)")
+            errors.append(
+                f"CHANGELOG.md notes for {version} contain {masked!r}, which GitHub "
+                "Actions masks as a credential, so the release workflow would drop "
+                "the plan output and publish nothing; describe it in words"
+            )
 
     expected = f"source version `{version}`"
     for relative in VERSIONED_DOCS:

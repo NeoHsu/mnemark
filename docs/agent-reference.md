@@ -226,6 +226,12 @@ release smoke, recovery, and benchmark protocols.
   `Cargo.lock`, and retained evidence in `evals/live/`: tests use a past
   version such as `0.9.0`, and an untracked file escapes the check until it is
   committed.
+- A version's changelog section becomes its release notes, which pass between
+  release jobs as a job output. GitHub Actions drops an output that holds text
+  it masks as a credential, such as a `password` assigned with `=` or `Bearer`
+  and a value, and then skips every build and publish job. Describe such
+  examples in words: `scripts/check-release-metadata.py` rejects the patterns
+  seen masked, and a tag run fails unless `host` publishes the release.
 - The running binary accepts agent wiring back to the contract floor in
   `crates/mem-cli/src/commands/setup/contract_floor.rs` (ADR 0009). A change
   that breaks the copy of the floor release's agent text in

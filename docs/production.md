@@ -40,6 +40,8 @@ The gate rejects reuse of a tag that points to another commit. It verifies:
 
 - workspace, lockfile, skill, schema, documentation, changelog, and tag
   alignment;
+- release notes free of text that GitHub Actions masks as a credential, which
+  would drop the plan output and skip every build and publish job;
 - clean Git state;
 - formatting, Clippy, tests, RustSec, cargo-deny, dependency provenance, secret
   scans, and workflow checks;

@@ -124,6 +124,35 @@ class ReleaseMetadataCheckerTests(unittest.TestCase):
         self.assertNotEqual(completed.returncode, 0)
         self.assertIn("bump the version instead of reusing", completed.stderr)
 
+    def test_rejects_release_notes_that_github_actions_masks(self) -> None:
+        notes = [
+            "",
+            "- `password=hunter2` and `Bearer",
+            "  abc-def` are rejected; a `password` assigned with `=` is not.",
+            "",
+            "## [1.2.2] - 2025-01-01",
+            "",
+            "- `password=released` stays in published history.",
+            "",
+        ]
+        for heading, args in (
+            (f"## [{VERSION}] - 2026-01-01", ("--release-tag", f"v{VERSION}")),
+            (f"## [Unreleased — {VERSION}]", ()),
+        ):
+            with self.subTest(heading=heading):
+                (self.root / "CHANGELOG.md").write_text(
+                    "\n".join([heading, *notes]), encoding="utf-8"
+                )
+                self.git("add", "CHANGELOG.md")
+                self.git("commit", "-m", f"notes under {heading}")
+
+                completed = self.run_checker(*args)
+
+                self.assertNotEqual(completed.returncode, 0)
+                self.assertIn("'password=hunter2'", completed.stderr)
+                self.assertIn("'Bearer abc-def'", completed.stderr)
+                self.assertNotIn("released", completed.stderr)
+
     def test_allows_dirty_development_validation(self) -> None:
         (self.root / "untracked.txt").write_text("dirty", encoding="utf-8")
         completed = self.run_checker("--allow-dirty")
