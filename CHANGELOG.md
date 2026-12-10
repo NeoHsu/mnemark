@@ -194,6 +194,15 @@ correction, and stop on two machines' artifacts.
   removal therefore now reaches every machine that had not changed the
   memory. `mem merge <db>` and `mem bundle import --merge` compare two stores
   without a base and behave as before.
+- Fixed store files changing their line endings on Windows. Git for Windows
+  turns LF into CRLF when it checks a file out, so an artifact that another
+  machine registered failed `mem artifact check` with a checksum mismatch
+  after `mem sync`, and a sync that stopped on a conflict wrote the local
+  artifact file back with CRLF. `mem sync` now adds a `.gitattributes` to the
+  store that turns the conversion off, for sync and for plain Git alike. A
+  Windows clone from before this version keeps the files that Git already
+  converted: `mem artifact check` names them, and cloning the store again
+  replaces them.
 - Fixed `mem sync` failing with `merge conflicts beyond memory.db
   (manifest.toml)` after two machines each registered an artifact. Sync now
   merges the two manifests by artifact name: an artifact that one machine

@@ -14,6 +14,11 @@ const GITIGNORE_LINES: &[&str] = &[
     ".bundle-replace-backup-*",
 ];
 
+/// Git moves every store file byte for byte: a checksum covers each artifact
+/// file, and Git for Windows turns LF into CRLF when it checks a file out
+/// unless the repository says otherwise.
+const GITATTRIBUTES_LINES: &[&str] = &["* -text"];
+
 /// Files that sync merges by meaning when Git reports them conflicted.
 const DATABASE_FILE: &str = "memory.db";
 const MANIFEST_FILE: &str = "manifest.toml";
@@ -163,7 +168,8 @@ fn commit_local_state(app: &App, args: &SyncArgs) -> Result<bool> {
     // Fold any WAL content into memory.db before git sees it so the committed
     // file is whole.
     checkpoint_database(app, "before sync")?;
-    ensure_gitignore(root)?;
+    ensure_lines(&root.join(".gitignore"), GITIGNORE_LINES)?;
+    ensure_lines(&root.join(".gitattributes"), GITATTRIBUTES_LINES)?;
 
     git_run(root, &["add", "-A"])?;
     if git_ok(root, &["diff", "--cached", "--quiet"])? {
@@ -602,11 +608,12 @@ fn checkpoint_database(app: &App, context: &str) -> Result<()> {
     Ok(())
 }
 
-fn ensure_gitignore(root: &Path) -> Result<()> {
-    let path = root.join(".gitignore");
-    let existing = fs::read_to_string(&path).unwrap_or_default();
+/// Appends to the Git settings file at `path` each of `lines` that it lacks,
+/// and keeps what the file already holds.
+fn ensure_lines(path: &Path, lines: &[&str]) -> Result<()> {
+    let existing = fs::read_to_string(path).unwrap_or_default();
     let mut updated = existing.clone();
-    for line in GITIGNORE_LINES {
+    for line in lines {
         if !existing.lines().any(|current| current.trim() == *line) {
             if !updated.is_empty() && !updated.ends_with('\n') {
                 updated.push('\n');
@@ -616,7 +623,8 @@ fn ensure_gitignore(root: &Path) -> Result<()> {
         }
     }
     if updated != existing {
-        atomic_write(&path, updated.as_bytes()).context("update store .gitignore")?;
+        atomic_write(path, updated.as_bytes())
+            .with_context(|| format!("update store {}", path.display()))?;
     }
     Ok(())
 }

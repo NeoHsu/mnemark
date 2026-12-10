@@ -198,6 +198,12 @@ leaving the store as it was before the fetch, when both machines changed one
 artifact file or gave one artifact name to different files; make the two agree
 on one machine, sync it, and run the sync again on the other.
 
+Sync keeps two Git settings files in the store: `.gitignore`, for the
+rebuildable index and the lock files, and `.gitattributes`, which turns off
+Git's line-ending conversion. Git for Windows converts by default, and the
+checksum of an artifact file matches only when every machine holds the same
+bytes.
+
 ## Manual skill installation
 
 `mem setup <platform>` is preferred because it installs the exact embedded

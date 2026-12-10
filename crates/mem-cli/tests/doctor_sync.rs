@@ -696,6 +696,15 @@ fn two_synced_machines(
     name: &str,
     seed: &[(&str, &str)],
 ) -> (std::path::PathBuf, TestRuntimeStore, TestRuntimeStore) {
+    two_synced_machines_with(name, seed, &[])
+}
+
+/// As `two_synced_machines`, on machines whose Git holds `git_config`.
+fn two_synced_machines_with(
+    name: &str,
+    seed: &[(&str, &str)],
+    git_config: &[(&str, &str)],
+) -> (std::path::PathBuf, TestRuntimeStore, TestRuntimeStore) {
     let bare = temp_path(&format!("{name}-bare"));
     fs::create_dir_all(&bare).expect("bare dir");
     git(&bare, &["init", "--bare", "-b", "main"]);
@@ -704,6 +713,9 @@ fn two_synced_machines(
     let store_a = TestRuntimeStore::new(&format!("{name}-a"));
     store_a.run(&["init"]);
     git_init_store(store_a.home());
+    for (key, value) in git_config {
+        git(store_a.home(), &["config", key, value]);
+    }
     git(store_a.home(), &["remote", "add", "origin", &bare_url]);
     for (memory, content) in seed {
         store_a.run(&["save", "--name", memory, "--content", content, "--force"]);
@@ -712,14 +724,21 @@ fn two_synced_machines(
 
     let store_b = TestRuntimeStore::new(&format!("{name}-b"));
     fs::remove_dir_all(store_b.home()).expect("clear clone target");
-    git(
-        store_b.home().parent().expect("parent"),
-        &[
-            "clone",
-            &bare_url,
-            store_b.home().to_str().expect("home path"),
-        ],
-    );
+    // `clone --config` holds for the clone's own checkout and stays in the
+    // new repository.
+    let settings = git_config
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>();
+    let mut clone = vec!["clone"];
+    for setting in &settings {
+        clone.extend(["--config", setting.as_str()]);
+    }
+    clone.extend([
+        bare_url.as_str(),
+        store_b.home().to_str().expect("home path"),
+    ]);
+    git(store_b.home().parent().expect("parent"), &clone);
     git(store_b.home(), &["config", "user.email", "b@example.com"]);
     git(store_b.home(), &["config", "user.name", "Test B"]);
     git(store_b.home(), &["config", "commit.gpgsign", "false"]);
@@ -885,6 +904,10 @@ fn add_script(store: &TestRuntimeStore, name: &str, body: &str) {
     ]);
 }
 
+fn store_file(store: &TestRuntimeStore, relative: &str) -> String {
+    fs::read_to_string(store.home().join(relative)).expect("store file")
+}
+
 fn artifact_names(store: &TestRuntimeStore) -> Vec<String> {
     let rows: serde_json::Value =
         serde_json::from_str(&store.run(&["artifact", "list"])).expect("artifact list json");
@@ -893,6 +916,53 @@ fn artifact_names(store: &TestRuntimeStore) -> Vec<String> {
         .iter()
         .map(|row| row["name"].as_str().expect("name").to_string())
         .collect()
+}
+
+/// Git for Windows turns LF into CRLF when it checks a file out, and a
+/// checksum covers each artifact file.
+#[test]
+fn sync_keeps_store_files_byte_for_byte_where_git_converts_line_endings() {
+    let (_bare, store_a, store_b) = two_synced_machines_with(
+        "sync-line-endings",
+        &[("baseline", "A shared baseline.")],
+        &[("core.autocrlf", "true")],
+    );
+    let shared = "#!/bin/sh\necho shared\n";
+    add_script(&store_a, "shared", shared);
+    store_a.run(&["sync", "--push"]);
+
+    store_b.run(&["sync"]);
+
+    assert_eq!(store_file(&store_b, "artifacts/scripts/shared.sh"), shared);
+    assert!(!store_file(&store_b, ".gitignore").contains('\r'));
+    let checked: serde_json::Value =
+        serde_json::from_str(&store_b.run(&["artifact", "check"])).expect("check json");
+    assert_eq!(checked["status"], "ok", "check: {checked}");
+
+    // A merge that sync gives up on puts B's own file back as B wrote it.
+    add_script(&store_a, "report", "#!/bin/sh\necho from a\n");
+    store_a.run(&["sync", "--push"]);
+    let report = "#!/bin/sh\necho from b\n";
+    add_script(&store_b, "report", report);
+    store_b.run_fail(&["sync"]);
+    assert_eq!(store_file(&store_b, "artifacts/scripts/report.sh"), report);
+
+    // A clone that plain Git makes holds the same bytes.
+    let clone = temp_path("sync-line-endings-clone");
+    git(
+        store_a.home().parent().expect("parent"),
+        &[
+            "clone",
+            "--config",
+            "core.autocrlf=true",
+            store_a.home().to_str().expect("home path"),
+            clone.to_str().expect("clone path"),
+        ],
+    );
+    assert_eq!(
+        fs::read_to_string(clone.join("artifacts/scripts/shared.sh")).expect("cloned script"),
+        shared
+    );
 }
 
 #[test]
