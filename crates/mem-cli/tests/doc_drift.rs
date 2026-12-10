@@ -528,7 +528,8 @@ fn mnemark_skill_keeps_safety_and_routing_boundaries() {
         "auditing/developing a skill",
         "Stores and bundles are plaintext",
         "do not authenticate the bundle publisher",
-        "does not copy an external file",
+        "capture one only on a yes",
+        "refuses to replace an existing file or entry without `--force`",
         "never install an older skill",
         "run a fix only after the user approves it",
     ] {
@@ -555,6 +556,25 @@ fn mnemark_skill_keeps_safety_and_routing_boundaries() {
     assert!(
         !skill.contains("The default creates only a local checkpoint"),
         "sync docs must not hide fetch/merge side effects"
+    );
+}
+
+#[test]
+fn mnemark_skill_description_fits_the_skill_format_limit() {
+    let path = repository_root().join("skills/mnemark/SKILL.md");
+    let skill = fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+    let description = skill
+        .lines()
+        .find_map(|line| line.strip_prefix("description: "))
+        .expect("skill description");
+    // The Agent Skills format caps a description at 1024 characters. Counting
+    // UTF-8 bytes keeps the CJK trigger phrases within that cap for a loader
+    // that measures bytes.
+    assert!(
+        description.len() <= 1024,
+        "the skill description is {} bytes; keep it within 1024",
+        description.len()
     );
 }
 

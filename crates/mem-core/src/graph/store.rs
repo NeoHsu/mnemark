@@ -204,7 +204,7 @@ pub(super) fn insert_edge(conn: &Connection, edge: &GraphEdge) -> Result<()> {
 pub(super) fn relation_weight(relation: &str) -> f64 {
     match relation {
         "policy_for" | "risk_for" => 1.2,
-        "depends_on" | "references_artifact" | "step_uses_artifact" => 1.1,
+        "depends_on" | "references_artifact" | "step_uses_artifact" | "documents_artifact" => 1.1,
         "has_workflow_step"
         | "requires_confirmation"
         | "recorded_run"

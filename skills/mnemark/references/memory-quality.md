@@ -36,10 +36,10 @@ Why: 使用者 2026-07-05 明確要求。
 - Testable: a reviewer must be able to answer "was this memory followed?" with yes or no.
 - Include the exact command, path, or value — not a description of it. `cargo test --workspace --locked` beats「跑完整測試」.
 - Convert relative dates ("last week", "目前") to absolute dates before saving.
-- Record provenance in `--why` (who said it, in what context) so later retros can re-judge confidence.
+- Put provenance (who said it, when, in what context) in the Why part, so later retros can re-judge confidence.
 - Names: short snake_case, stable across updates. Rename via `supersede`, not delete + save.
 
-`mem save` mechanically lints for five of these — missing tags (`no_tags`), over-long content (`content_long`), relative-date language (`relative_date_language`), vague names (`vague_name`), and paths mentioned outside backticks (`claims_outside_backticks`) — and returns them as `warnings` in the save result (never blocking). Treat a returned warning as ground truth, not a reminder to re-derive: fix it with `mem update` per `SKILL.md` Save Workflow step 7 instead of re-checking the rule from prose.
+`mem save` mechanically lints for five of these — missing tags (`no_tags`), over-long content (`content_long`), relative-date language (`relative_date_language`), vague names (`vague_name`), and paths mentioned outside backticks (`claims_outside_backticks`) — and returns them as `warnings` in the save result (never blocking). Treat a returned warning as ground truth, not a reminder to re-derive: fix it with `mem update` per `SKILL.md` Save Durable Knowledge step 6 instead of re-checking the rule from prose.
 
 Wrap every path and command the content asserts in backticks. `mem reconcile` extracts those backtick claims and verifies them against the filesystem, so a backticked claim keeps the memory mechanically checkable for staleness; a plain-text path may still be found heuristically but is second-class.
 
@@ -78,6 +78,7 @@ Move knowledge up one level only when the threshold is met:
 | --- | --- |
 | Durable fact or preference stated once | `mem save` as memory |
 | Same manual procedure performed a 2nd time | propose a `type=workflow` memory (scaffold with `mem workflow new`) |
+| Task produced a helper that other projects would use | at completion, ask whether to capture it; see `workflow-rules.md` Capturing Shared Helpers |
 | Same helper script/template pasted, generated, or run a 2nd time | propose extraction; see `workflow-rules.md` Reusable Scripts |
 | Workflow stable and used across 2+ projects | skill candidate — raise it in weekly retro |
 

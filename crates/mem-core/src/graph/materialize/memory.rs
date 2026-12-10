@@ -4,17 +4,18 @@ use anyhow::Result;
 use rusqlite::Connection;
 use serde_json::json;
 
+use crate::artifact::companion_tag_path;
 use crate::db::Memory;
 use crate::util::{ClaimKind, extract_claims, parse_string_array};
 
 use super::super::DETERMINISTIC;
 use super::super::ids::{
-    memory_node_id, safe_node_part, scope_node_id, source_node_id, stable_hash_hex, tag_node_id,
-    type_node_id,
+    artifact_node_id, memory_node_id, safe_node_part, scope_node_id, source_node_id,
+    stable_hash_hex, tag_node_id, type_node_id,
 };
 use super::super::model::GraphNode;
 use super::super::store::{insert_node, insert_simple_node, node_by_id};
-use super::support::{insert_edge_simple, memory_is_active};
+use super::support::{insert_artifact_node, insert_edge_simple, memory_is_active};
 
 pub(super) fn add_memory_metadata(
     conn: &Connection,
@@ -130,6 +131,28 @@ pub(super) fn add_memory_metadata(
                 DETERMINISTIC,
                 json!({}),
             )?;
+            if memory.r#type == "reference"
+                && let Some(path) = companion_tag_path(&tag)
+            {
+                insert_artifact_node(
+                    conn,
+                    path,
+                    Some(&memory.scope),
+                    json!({"companion": memory.id}),
+                )?;
+                insert_edge_simple(
+                    conn,
+                    &memory_node,
+                    &artifact_node_id(path),
+                    "documents_artifact",
+                    "companion memory artifact tag",
+                    Some(&memory.id),
+                    Some(&memory.scope),
+                    1.1,
+                    DETERMINISTIC,
+                    json!({}),
+                )?;
+            }
         }
     }
 

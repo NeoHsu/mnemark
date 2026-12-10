@@ -200,9 +200,12 @@ mem workflow show release_runbook --checklist
 mem workflow validate release_runbook --check-artifacts --repo .
 ```
 
-Repository-specific helpers stay under repository `scripts/`. Cross-project
-helpers may be registered as private-store artifacts. Validation checks paths,
-regular files, checksums, and executable intent without running helpers.
+Repository-specific helpers, and scripts that a project's build, CI, or other
+people run, stay under repository `scripts/`. An agent's own cross-project
+helpers become private-store artifacts: `mem artifact add --from` copies one in,
+and a companion memory tagged `artifact:<path>` lets any project or agent find
+it. Validation checks paths, regular files, checksums, and executable intent
+without running helpers.
 
 See [Workflows](docs/workflows.md).
 

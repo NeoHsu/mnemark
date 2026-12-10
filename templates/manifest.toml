@@ -9,6 +9,13 @@ description = "Reusable cross-project helper script."
 executable = true
 tags = ["workflow:example", "tool:shell"]
 
+# Written by `mem artifact add --from`: the Git checkout the file was copied
+# from. `commit` appears only when the file matched that commit.
+[artifacts.scripts.example-helper.origin]
+scope = "project:example/service"
+path = "tools/example-helper.sh"
+commit = "<commit>"
+
 [artifacts.templates.release-note]
 path = "artifacts/templates/release-note.md"
 kind = "template"

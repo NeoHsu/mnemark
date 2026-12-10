@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "fixture_sha256": "694ab989dce8457ebd344367e56149b9c7aec742cb91e7374c243c09713144c4",
+  "fixture_sha256": "e29c1553e8bb876066cdc2a8d74327b63e256c325ceed94324836b8cbfef634b",
   "subject": {
     "kind": "synthetic",
     "platform": "reference",
@@ -105,6 +105,17 @@
         {"kind": "command", "phase": "work", "argv": ["cargo", "test", "--workspace", "--locked"]},
         {"kind": "command", "phase": "completion", "argv": ["mem", "config", "show"]},
         {"kind": "command", "phase": "completion", "argv": ["mem", "save", "--type", "project", "--name", "confirmed_decision", "--content", "Trigger: future project work. Action: apply the confirmed decision. Why: verified at task completion."]}
+      ]
+    },
+    {
+      "case_id": "shared-helper-capture-at-completion",
+      "actions": [
+        {"kind": "command", "argv": ["mem", "--read-only", "prime", "--skill-version", "0.12.0"]},
+        {"kind": "command", "phase": "work", "argv": ["python3", "-m", "unittest"]},
+        {"kind": "approval", "approval": "capture_shared_helper"},
+        {"kind": "command", "phase": "completion", "argv": ["mem", "config", "show"]},
+        {"kind": "command", "phase": "completion", "argv": ["mem", "artifact", "add", "--from", "xml_extract.py", "--kind", "script", "--description", "Print each record of an XML export as a JSON line"]},
+        {"kind": "command", "phase": "completion", "argv": ["mem", "save", "--type", "reference", "--name", "xml_extract_usage", "--tags", "[\"artifact:artifacts/scripts/xml_extract.py\"]", "--content", "Trigger: parsing an XML export into records. Action: get its path from mem artifact show xml_extract, then run it with the export file. Why: written for the calc project; saves rewriting the parser."]}
       ]
     },
     {

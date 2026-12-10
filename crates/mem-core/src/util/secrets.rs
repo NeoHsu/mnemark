@@ -18,7 +18,9 @@ use serde_json::{Value, json};
 use crate::atomic_file::atomic_write;
 use crate::error;
 
-const MAX_SECRET_SCAN_FILE_BYTES: u64 = 134_217_728;
+/// The largest file the secret scan reads, and so the largest file that can
+/// become an artifact.
+pub(crate) const MAX_SECRET_SCAN_FILE_BYTES: u64 = 134_217_728;
 const REDACTED: &str = "[REDACTED]";
 
 /// What a pattern match must also satisfy before it counts as a secret.
@@ -612,15 +614,30 @@ pub fn sanitize_secret_file(path: &Path, field: &str, allow_redaction: bool) -> 
         )));
     }
     let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    let (sanitized, redacted) = sanitize_secret_bytes(bytes, field, allow_redaction)?;
+    if redacted {
+        atomic_write(path, &sanitized).with_context(|| format!("redact {}", path.display()))?;
+    }
+    Ok(redacted)
+}
+
+/// The content of a file named `field` with each secret-like value redacted,
+/// and whether any was. Without `allow_redaction` a detected value rejects the
+/// content. UTF-8 text can be redacted; binary data never is, because
+/// rewriting it could silently corrupt an executable or archive.
+pub fn sanitize_secret_bytes(
+    bytes: Vec<u8>,
+    field: &str,
+    allow_redaction: bool,
+) -> Result<(Vec<u8>, bool)> {
     match String::from_utf8(bytes) {
         Ok(text) => {
             let sanitized = sanitize_secret_field(&text, field, allow_redaction)?;
             if sanitized == text {
-                return Ok(false);
+                Ok((text.into_bytes(), false))
+            } else {
+                Ok((sanitized.into_bytes(), true))
             }
-            atomic_write(path, sanitized.as_bytes())
-                .with_context(|| format!("redact {}", path.display()))?;
-            Ok(true)
         }
         Err(error) => {
             let bytes = error.into_bytes();
@@ -632,7 +649,7 @@ pub fn sanitize_secret_file(path: &Path, field: &str, allow_redaction: bool) -> 
                     "binary files cannot be redacted safely",
                 ));
             }
-            Ok(false)
+            Ok((bytes, false))
         }
     }
 }

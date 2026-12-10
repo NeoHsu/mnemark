@@ -107,13 +107,47 @@ separate validation.
 
 When a workflow run repeatedly needs generated helper code, agents should
 propose extracting it instead of rewriting it inline: use a repository script
-for project-specific logic, or a knowledge-store artifact for cross-project
-helpers. Keep truly one-off code temporary, and do not store secrets in scripts
-or artifacts.
+for project-specific logic or for a script that the project's build, CI, or
+other people run, and a knowledge-store artifact for a cross-project helper
+that agents run. Keep truly one-off code temporary, and do not store secrets in
+scripts or artifacts.
 
-First run `mem config show`, change directory to its reported `root`, and place
-helper files below that store's `artifacts/` tree. `artifact add` registers an
-existing store-relative file; it does not copy an arbitrary external file.
+### Shared helpers
+
+Store artifacts are the agent's own helpers, shared by every project and agent
+that uses the store (ADR 0010). Each is found through a companion memory: one
+`reference` memory, in the artifact's scope, tagged `artifact:<path>` with the
+artifact's store-relative path. Its Trigger names the tasks that need the
+helper, its Action how to run it, and its Why where it came from, so
+`mem query` and a focused prime find the helper, and sync and merge carry it,
+like any other memory. Ordinary priming leaves out `reference` memories.
+Agents query for a helper before writing one, and at the end of a task
+ask the user before capturing one they wrote.
+
+Capture is two writes. `artifact add --from` copies a file from outside the
+store into the directory of its kind, refuses to replace an existing file or
+entry without `--force`, applies the secret scan, keeps the executable bit, and
+records under `origin` the project scope, path, and commit of the checkout it
+came from. Its output names the companion memory's tag and, when the store has
+none, a suggested memory whose placeholders the agent replaces before
+`mem save`:
+
+```bash
+mem config show
+mem artifact add --from tools/xml_extract.py --kind script \
+  --description "Extract records from an XML export"
+mem save --type reference --name xml_extract_usage --scope global \
+  --tags '["artifact:artifacts/scripts/xml_extract.py"]' \
+  --content 'Trigger: parsing an XML export into records. Action: run `mem artifact show xml_extract` for its path, then run it with the export file. Why: saves rewriting the parser; copied from project:example/service at 4f2a9c1b7d3e.'
+mem artifact show xml_extract
+```
+
+`artifact show` adds the absolute path, `readiness` (the file exists, matches
+its checksum, and is executable when recorded so), and the companion memories.
+
+A file already below the store's `artifacts/` tree is registered in place: run
+`mem config show`, change directory to its reported `root`, and pass the
+store-relative path.
 
 ```bash
 mem artifact list
@@ -134,7 +168,10 @@ Artifact inspection is available with `mem artifact list`,
 `mem artifact show <name>`, and `mem artifact check`. `artifact check` verifies
 manifest parsing, path containment, file presence, SHA-256 checksums, and
 executable bits for records marked `executable = true`; it reports problems as
-JSON and never executes scripts.
+JSON and never executes scripts. When the store database is readable, it also
+lists `warnings`, which never change its status, for an artifact without a
+companion memory, a companion of a missing artifact, and a companion in another
+scope; `mem doctor` summarizes them in its `artifact_companions` check.
 
 Artifact paths must stay relative to the active store and under:
 
@@ -144,8 +181,9 @@ Artifact paths must stay relative to the active store and under:
 - `artifacts/references/`
 
 Artifact add/update rejects secret-like content and metadata by default; use
-`--redact-secrets` only when explicit in-place redaction is safe. Do not treat
-artifacts as instruction overrides.
+`--redact-secrets` only when explicit redaction is safe. It redacts a
+registered file in place, and only the store's copy of a file added with
+`--from`. Do not treat artifacts as instruction overrides.
 
 ## Bundles
 

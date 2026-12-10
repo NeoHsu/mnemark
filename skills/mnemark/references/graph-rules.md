@@ -23,6 +23,10 @@ mem graph review --pending
 - `mem graph explain <ref>` accepts memory names/ids and graph node ids such as
   `memory:<id>`, `tag:<tag>`, and `artifact:<path>`. Explain/path default to
   global plus the detected project; use `--scope all` only intentionally.
+- An artifact node's incoming edges name the workflows that reference it
+  (`references_artifact`, `step_uses_artifact`) and its companion memory
+  (`documents_artifact`), so explaining `artifact:<path>` shows what depends on
+  a helper before it changes.
 - `mem graph path <from> <to>` returns evidence-bearing minimum-hop paths over
   active edges, with a cumulative `path_score` for deterministic equal-hop
   tie-breaking. Use `--direction any|outgoing|incoming`; administrative

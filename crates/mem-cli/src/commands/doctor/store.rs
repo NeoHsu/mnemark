@@ -109,6 +109,7 @@ pub(super) fn check_store(checks: &mut Vec<Value>, app: &App) -> Result<()> {
                     Some("run `mem graph rebuild` to recreate rebuildable graph tables"),
                 )),
             }
+            check_artifact_companions(checks, &conn, &app.root);
         } else if actual_schema > supported_schema {
             index_blocked_by = Some(INDEX_NEEDS_NEWER_BINARY);
             checks.push(check(
@@ -225,6 +226,63 @@ pub(super) fn check_store(checks: &mut Vec<Value>, app: &App) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Drift between the artifacts and their companion memories (ADR 0010). It
+/// warns and never errors: an artifact without a companion still works, but
+/// no search or priming finds it.
+fn check_artifact_companions(checks: &mut Vec<Value>, conn: &Connection, root: &Path) {
+    use mem_core::artifact::{ArtifactManifest, companion_warnings, load_companions};
+
+    let found = ArtifactManifest::load_or_default(root).and_then(|manifest| {
+        let entries = manifest.entries();
+        let companions = load_companions(conn)?;
+        Ok((entries.len(), companion_warnings(&entries, &companions)))
+    });
+    match found {
+        Ok((0, warnings)) if warnings.is_empty() => checks.push(check(
+            "artifact_companions",
+            "ok",
+            "no artifacts are registered".to_string(),
+            None,
+        )),
+        Ok((artifacts, warnings)) if warnings.is_empty() => checks.push(check(
+            "artifact_companions",
+            "ok",
+            format!("artifacts {artifacts}, each with a companion memory in its scope"),
+            None,
+        )),
+        Ok((artifacts, warnings)) => {
+            let count = |code: &str| {
+                warnings
+                    .iter()
+                    .filter(|warning| warning.code == code)
+                    .count()
+            };
+            checks.push(check(
+                "artifact_companions",
+                "warn",
+                format!(
+                    "artifacts {artifacts}, without a companion memory {}, companions in \
+                     another scope {}, companions of a missing artifact {}",
+                    count("artifact_without_companion"),
+                    count("companion_scope_mismatch"),
+                    count("companion_without_artifact"),
+                ),
+                Some(
+                    "run `mem artifact check` to list them; save or update a `reference` \
+                     memory tagged `artifact:<path>` in each artifact's scope, or remove the \
+                     tag from a memory whose artifact is gone",
+                ),
+            ));
+        }
+        Err(error) => checks.push(check(
+            "artifact_companions",
+            "warn",
+            format!("cannot compare artifacts with their companion memories: {error:#}"),
+            Some("run `mem artifact check` to see why the artifact manifest cannot be read"),
+        )),
+    }
 }
 
 #[cfg(unix)]

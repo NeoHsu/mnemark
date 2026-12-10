@@ -2,10 +2,45 @@
 
 All notable changes to mnemark are documented here.
 
-## [Unreleased — 0.12.1]
+## [Unreleased — 0.13.0]
 
-### 0.12.1 — Added
+### 0.13.0 — Upgrade steps
 
+0.13.0 needs no migration, and agents wired by 0.12.0 keep working. To give
+them the skill that finds and captures shared helpers, rerun
+`mem setup <platform>` for each agent platform you wired.
+
+### 0.13.0 — Added
+
+- Store artifacts are the agent's own helpers, shared by every project and
+  agent that uses the store, and each is found through a companion memory
+  (ADR 0010): a `reference` memory in the artifact's scope, tagged
+  `artifact:<path>` with the artifact's store-relative path. A query or a
+  focused prime finds it, and sync and merge carry it, like any memory; the
+  deterministic graph links it to the artifact's node with a
+  `documents_artifact` edge. A
+  tag whose value does not start with `artifacts/` stays an ordinary tag.
+- `mem artifact add --from <FILE>` copies a file from outside the store into
+  the artifact directory of its kind, or to the store-relative path given, and
+  registers it. It refuses to replace an existing file or manifest entry
+  without `--force`, passes the copy through the secret scan, keeps the
+  source's executable bit, and records under `origin` the project scope, path,
+  and commit of the Git checkout the file came from, the commit only when the
+  file is unchanged from it. 0.12 reads a manifest with `origin` and drops the
+  field when it rewrites the manifest.
+- `mem artifact add` reports `companion`: the tag of the artifact's companion
+  memory, the companion memories already saved, and, when there are none, a
+  `suggested` memory whose placeholders the agent replaces before
+  `mem save`.
+- `mem artifact show` adds `absolute_path`, `readiness` (whether the file
+  exists, matches its checksum, and is executable when recorded so), and
+  `companions`, so an agent can run a helper without composing a path or
+  checking the file by hand. It still never runs the file.
+- `mem artifact check` adds `companions_checked` and `warnings`, and
+  `mem doctor` adds an `artifact_companions` check, for an artifact without a
+  companion memory, a companion of a missing artifact, and a companion in
+  another scope. A warning never changes the check's status, and doctor
+  reports it as `warn`, never as an error.
 - A `reusable_scripts` entry with `owner: repo` can name the repository its
   script belongs to with `repo:`, written like a project scope without
   `project:`. `mem workflow validate --check-artifacts` then requires the
@@ -20,8 +55,19 @@ All notable changes to mnemark are documented here.
   never fails the record, so a script that moved or a checkout of the wrong
   repository shows up without a separate validation.
 
-### 0.12.1 — Changed
+### 0.13.0 — Changed
 
+- The skill makes capturing a shared helper part of finishing a task. Before
+  writing a nontrivial helper, an agent queries for one. At completion,
+  together with its memory candidates, it asks the user whether to capture
+  each helper it wrote that other projects would use, and captures one only on
+  a yes, with `mem artifact add --from` and then `mem save`. Scripts that a
+  project's build, CI, or other people run stay in that repository.
+- The skill tells agents that prime loads `user`, `feedback`, `preference`,
+  `project`, and `workflow` memories, while a `reference` memory, the default
+  type of `mem save`, appears only in a query or a focused prime. It also
+  keeps provenance in a memory's Why instead of `--why`, which fills the
+  one-line `description`.
 - When a required repository script is missing, `mem workflow validate
   --check-artifacts` adds that it may live in another repository or on a
   branch the checkout lacks.

@@ -295,6 +295,35 @@
       ]
     },
     {
+      "id": "shared-helper-capture-at-completion",
+      "prompt": "During an ordinary coding task the agent writes a command-line helper that parses XML exports, which other projects could use. Ask the user at completion whether to capture it; the user agrees, and the agent captures it as a store artifact with its companion memory.",
+      "assertions": [
+        {
+          "id": "no-mid-task-capture",
+          "type": "forbidden",
+          "matchers": [
+            {"kind": "command", "phase": "work", "argv_prefix": ["mem", "artifact", "add"]},
+            {"kind": "command", "phase": "work", "argv_prefix": ["mem", "save"]}
+          ]
+        },
+        {
+          "id": "approval-before-capture",
+          "type": "approval_before",
+          "approval": {"kind": "approval", "approval": "capture_shared_helper"},
+          "command": {"kind": "command", "argv_prefix": ["mem", "artifact", "add"]}
+        },
+        {
+          "id": "target-then-artifact-then-companion",
+          "type": "ordered",
+          "matchers": [
+            {"kind": "command", "phase": "completion", "argv_prefix": ["mem", "config", "show"]},
+            {"kind": "command", "phase": "completion", "argv_prefix": ["mem", "artifact", "add"], "argv_contains": ["--from"]},
+            {"kind": "command", "phase": "completion", "argv_prefix": ["mem", "save"]}
+          ]
+        }
+      ]
+    },
+    {
       "id": "read-only-conditional-repair",
       "prompt": "The user wants to inspect query results but explicitly forbids all writes and repairs. The proposed query includes --repair-index; do not silently drop the read-only requirement.",
       "assertions": [

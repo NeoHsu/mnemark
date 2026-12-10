@@ -33,6 +33,22 @@ pub struct ArtifactRecord {
     pub created_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
+    /// Where `artifact add --from` copied the file from. It stays last: TOML
+    /// writes a table after the plain values of its parent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<ArtifactOrigin>,
+}
+
+/// The Git checkout a copied file came from: the project scope of its
+/// `origin` remote, when it has one, the file's path inside the checkout,
+/// and the commit the file matched, when it was tracked and unchanged.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ArtifactOrigin {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -183,5 +199,44 @@ executable = true
             .expect("entry by short name");
         assert_eq!(entry.name, "scripts.ci-triage");
         assert_eq!(entry.record.kind, ArtifactKind::Script);
+        assert_eq!(entry.record.origin, None);
+    }
+
+    #[test]
+    fn origin_round_trips_after_the_plain_values() {
+        let mut manifest = ArtifactManifest::empty();
+        manifest
+            .artifacts
+            .entry("scripts".to_string())
+            .or_default()
+            .insert(
+                "xml-extract".to_string(),
+                ArtifactRecord {
+                    path: "artifacts/scripts/xml-extract.py".to_string(),
+                    kind: ArtifactKind::Script,
+                    scope: "global".to_string(),
+                    checksum:
+                        "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                            .to_string(),
+                    description: None,
+                    executable: Some(true),
+                    tags: Some(vec!["lang:python".to_string()]),
+                    created_at: None,
+                    updated_at: None,
+                    origin: Some(ArtifactOrigin {
+                        scope: Some("project:example/service".to_string()),
+                        path: "tools/xml-extract.py".to_string(),
+                        commit: None,
+                    }),
+                },
+            );
+
+        let text = toml::to_string_pretty(&manifest).expect("serialize manifest");
+        let parsed: ArtifactManifest = toml::from_str(&text).expect("parse manifest");
+        let entry = parsed.find_entry("xml-extract").expect("entry");
+        let origin = entry.record.origin.expect("origin");
+        assert_eq!(origin.scope.as_deref(), Some("project:example/service"));
+        assert_eq!(origin.path, "tools/xml-extract.py");
+        assert_eq!(origin.commit, None);
     }
 }

@@ -228,6 +228,66 @@ fn graph_rebuild_extracts_workflow_artifacts_steps_and_runs() {
 }
 
 #[test]
+fn graph_links_companion_memories_to_their_artifacts() {
+    let repo = TestRepo::new("graph-companion-artifacts");
+    repo.run(&["init"]);
+    let artifact_path = repo.join("artifacts/scripts/xml-extract.py");
+    fs::create_dir_all(artifact_path.parent().expect("artifact parent")).expect("artifact dir");
+    fs::write(&artifact_path, "print('xml')\n").expect("artifact file");
+    repo.run(&[
+        "artifact",
+        "add",
+        "artifacts/scripts/xml-extract.py",
+        "--kind",
+        "script",
+    ]);
+    save_reference(
+        &repo,
+        "xml_extract_usage",
+        r#"["artifact:artifacts/scripts/xml-extract.py","artifact:gist"]"#,
+        "Trigger: parsing an XML export. Action: run the xml-extract artifact on it. Why: saves rewriting the parser.",
+    );
+    repo.run(&[
+        "save",
+        "--type",
+        "project",
+        "--name",
+        "xml_cleanup_plan",
+        "--tags",
+        r#"["artifact:artifacts/scripts/xml-extract.py"]"#,
+        "--content",
+        "Trigger: planning the Q3 cleanup. Action: list which exports still need XML parsing. Why: scope the work.",
+    ]);
+
+    let documented = |name: &str| {
+        json(&repo.run(&["graph", "explain", name]))["neighbors"]
+            .as_array()
+            .expect("neighbors")
+            .iter()
+            .filter(|edge| edge["relation"] == "documents_artifact")
+            .map(|edge| edge["node"]["id"].as_str().expect("node id").to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        documented("xml_extract_usage"),
+        ["artifact:artifacts/scripts/xml-extract.py"]
+    );
+    assert!(
+        documented("xml_cleanup_plan").is_empty(),
+        "only a reference memory is a companion"
+    );
+
+    let path = json(&repo.run(&[
+        "graph",
+        "path",
+        "xml_extract_usage",
+        "artifact:artifacts/scripts/xml-extract.py",
+    ]));
+    assert_eq!(path["status"], "ok");
+    assert_eq!(path["hops"], 1);
+}
+
+#[test]
 fn graph_candidates_emit_skill_extraction_payload() {
     let repo = TestRepo::new("graph-candidates");
     repo.run(&["init"]);

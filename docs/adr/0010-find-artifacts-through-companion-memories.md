@@ -1,6 +1,6 @@
 # ADR 0010: Find store artifacts through companion memories
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-10
 
 ## Context
@@ -37,8 +37,8 @@ explain it:
   path, such as `artifact:artifacts/scripts/xml_extract.py`: the identifier
   the graph already gives the artifact's node. Its Trigger names the tasks that
   need the helper, its Action how to run it and what it needs, and its Why
-  where it came from. Search, priming, scopes, trust, sync, and merge then
-  find and carry the helper with no new machinery. A tag whose value does not
+  where it came from. Search, focused priming, scopes, trust, sync, and merge
+  then find and carry the helper with no new machinery. A tag whose value does not
   start with `artifacts/`, such as `artifact:gist`, stays an ordinary tag.
 - `artifact add` gains `--from <file>`: it copies a file from outside the
   store into the directory of its kind, refuses to replace an existing file
@@ -49,9 +49,10 @@ explain it:
 - Capture stays two writes, each through its existing boundary: the artifact,
   then the companion memory through `mem save`, which keeps its duplicate
   handling, warnings, and secret gate. `artifact add` returns a skeleton of the
-  companion memory. `mem artifact check` and `mem doctor` warn, without
-  changing their status, about an artifact without a companion memory, a
-  companion whose artifact is missing, and a scope that differs between them.
+  companion memory. `mem artifact check` and `mem doctor` warn about an
+  artifact without a companion memory, a companion whose artifact is missing,
+  and a scope that differs between them: the check lists warnings that leave
+  its status unchanged, and doctor reports a warning check, never an error.
 - `mem artifact show` adds the absolute path, whether the file is ready to run
   (it exists, its checksum matches, and its executable bit is as recorded),
   and the companion memory, so an agent can run a helper without composing a

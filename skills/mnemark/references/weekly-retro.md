@@ -37,10 +37,11 @@ Apply the promotion ladder in `memory-quality.md` and helper ownership rules in
 `workflow-rules.md`. Report workflow, artifact, and skill candidates for review;
 do not create them or move helper ownership without approval.
 
-A skill candidate is an output for review, not authorization to modify the
-skill collection. After approval, route a new skill to the environment's skill
-creation workflow (`skill-creator` in this collection) and route an existing
-skill audit/refactor to `skill-hygiene` when available.
+A skill candidate is an output for review, not authorization to modify
+installed skills. After approval, route a new skill to the environment's
+skill-creation workflow, such as `skill-creator`, and an existing skill's audit
+or refactor to a skill-review workflow, such as `skill-hygiene`, when one is
+available.
 
 ## Output
 

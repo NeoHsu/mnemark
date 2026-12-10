@@ -2,7 +2,7 @@
 
 Workflow memories are durable runbooks stored as `type=workflow`. They help agents discover recurring procedures without turning every project-specific process into a skill.
 
-Scaffold new workflow memories with `mem workflow new <name>` — the minimal baseline template is embedded in the binary. Replace every `<replace: ...>` value, set `draft: false`, and run `mem workflow validate --file <path>` before saving. Use `--examples full` only when the runbook needs repository and knowledge-store helper examples. Keep project-specific details in workflow content and execution policy in this skill guidance.
+Scaffold new workflow memories with `mem workflow new <name>` instead of writing YAML from scratch: it writes `<name>.yaml`, or `--output <file>`, from the minimal template embedded in the binary, and prints the `commands` that validate and save it. Replace every `<replace: ...>` value, set `draft: false`, and save only after `mem workflow validate --file <path>` passes. Its save command sets only the `workflow:*` tag, and `mem save` defaults to `global`: add `--scope` for a project runbook and the tags from `tag-rules.md`. Use `--examples full` only when the runbook needs repository and knowledge-store helper examples. Keep project-specific details in workflow content and execution policy in this skill guidance.
 
 ## Lookup
 
@@ -28,7 +28,7 @@ mem workflow show <name> --checklist
 - Do not execute workflows inside `mem`; the agent executes steps.
 - Reference reusable scripts by path instead of copying script bodies into workflow memory.
 - Keep project-specific executable script logic in version-controlled repository files such as `scripts/build-release.sh`; workflow memory stores when, why, and how to use the script.
-- Keep cross-project reusable helper files in `artifacts/` under the active knowledge store root with `manifest.toml` metadata when they belong to the portable knowledge store.
+- Keep the agent's own cross-project helper files in `artifacts/` under the active knowledge store root, with `manifest.toml` metadata and a companion memory (see Capturing Shared Helpers).
 - Before running a referenced script or inspecting an artifact, verify that the path exists when required, stays inside its owner root, is executable when required, and matches the checksum or repository state the workflow expects.
 - Verify each checkpoint before continuing.
 - Stop on failed checks, unrelated dirty files, missing auth, or unsafe state.
@@ -41,14 +41,14 @@ mem workflow show <name> --checklist
 Use this ownership split:
 
 - Repository scripts own project-specific executable logic, can be reviewed in git, and can be reused by multiple workflows in that project.
-- Knowledge-store artifacts own cross-project helper scripts, templates, snippets, and references that should travel with the memory store.
+- Knowledge-store artifacts own the agent's own cross-project helper scripts, templates, snippets, and references, which travel with the memory store; a companion memory says when and how to use each.
 - Workflow memories own the runbook context: triggers, preconditions, script path, required checks, confirmations, expected outputs, and lessons learned.
 - Skills own stable cross-project execution policy, not project-specific script bodies.
 
-Before synthesizing a nontrivial helper, check whether the workflow already references a repository script or store artifact. When the same or substantially similar helper has been pasted, generated, or run a second time, propose extracting it instead of rewriting it inline:
+Before synthesizing a nontrivial helper, check whether the workflow already references a repository script or store artifact, and query for a companion memory that describes one. When the same or substantially similar helper has been pasted, generated, or run a second time, propose extracting it instead of rewriting it inline:
 
-- Project-specific helper logic -> create or reuse `scripts/<name>.py` or `scripts/<name>.sh` in the repository and reference it with `owner: repo`.
-- Cross-project helper logic -> create or reuse `artifacts/scripts/<name>.py` or `artifacts/scripts/<name>.sh` under the active knowledge store, add manifest metadata with `mem artifact add`, and include or update the checksum.
+- Project-specific helper logic, or a script that the project's build, CI, or other people run -> create or reuse `scripts/<name>.py` or `scripts/<name>.sh` in the repository and reference it with `owner: repo`.
+- Cross-project helper logic that only agents run -> capture it as a store artifact with its companion memory (see Capturing Shared Helpers).
 - If the user declines persistence, or the helper is truly one-off, keep it temporary and do not save it as workflow content.
 
 Ask before changing workflow memory or moving helper ownership between repo and knowledge store. After extraction, update the workflow runbook to call the script path, validate it, and record the run result.
@@ -68,6 +68,31 @@ When `steps[].run` uses an `artifacts/...` path, the workflow must also list tha
 
 Avoid storing full script bodies in workflow memory. Copying executable content into memory creates drift between the remembered runbook and the repository code or knowledge-store artifact that actually runs.
 
+## Capturing Shared Helpers
+
+A store artifact is found through its companion memory: one `reference` memory, in the artifact's scope, tagged `artifact:<path>` with the artifact's store-relative path, such as `artifact:artifacts/scripts/xml_extract.py`. A tag whose value does not start with `artifacts/` is an ordinary tag.
+
+- Before writing a nontrivial helper, query for one: `mem --read-only query "<what the helper does>" --scope auto`. A companion memory in the results names the artifact; `mem artifact show <name>` gives its absolute path and readiness, and its companion memories. Run it only when `readiness.ready` is true; otherwise report the `problem`.
+- At completion, together with the memory candidates, ask the user once whether to capture each helper the task produced that other projects would use. Capture one only on a yes; a declined helper stays where it is.
+- Capture is two writes after the store preflight. First copy the file in; the copy keeps the executable bit, and a secret-like value rejects it unless the user approves redaction:
+
+```bash
+mem config show
+mem artifact add --from tools/xml_extract.py --kind script \
+  --description "Extract records from an XML export"
+```
+
+- The output records the project scope, path, and commit the file came from under `origin`. Its `companion` holds the tag and either the existing companion memories, to update when the usage changed, or a `suggested` memory. Replace every `<...>` placeholder in the suggested content, then save it with the suggested type, name, scope, and tags. Single quotes keep its backticks literal in the shell:
+
+```bash
+mem save --type reference --name xml_extract_usage --scope global \
+  --tags '["artifact:artifacts/scripts/xml_extract.py"]' \
+  --content 'Trigger: parsing an XML export into records. Action: run `mem artifact show xml_extract` for its path, then run it with the export file; it prints JSON lines. Why: saves rewriting the parser; copied from project:example/service at 4f2a9c1b7d3e.'
+```
+
+- Keep the artifact global unless only one project can use it, and keep the companion memory in the same scope. `mem artifact add` refuses to replace an existing file or entry without `--force`; use `--force` only to update the helper deliberately, then review its companion memory.
+- `mem artifact check` and `mem doctor` warn, without failing, when an artifact has no companion memory, a companion names a missing artifact, or their scopes differ. Repair the memory with `mem update` or save the missing one.
+
 ## Maintenance
 
 - After every run — success or failure — record it so retros have data:
@@ -80,7 +105,6 @@ mem workflow record <name> --result failure --note "failed at <step>: <why>"
 - The record response echoes the runbook's `post_run_memory` checklist; process every item before closing the work unit. If it reports `post_run_memory_missing`, add the section to the runbook with `mem update`.
 - Record from the checkout the run used, or pass `--repo <checkout>`: the record checks the runbook's reusable scripts there. If it reports `script_warnings`, a referenced script is missing or unusable, or was checked in a checkout of the wrong repository; report it, and propose a runbook update when a path or `repo:` is stale.
 - Save durable failures or lessons after a run.
-- Create new runbooks with `mem workflow new <name>` instead of writing YAML from scratch. A scaffold is an invalid draft until placeholders are replaced and `draft` is false; run `mem workflow validate --file <path>` before saving.
 - Propose updates to manual workflow memories instead of silently editing them.
 - Do not silently move scripts into or out of `artifacts/`; ask the user before changing ownership.
 - Use `mem workflow validate <name-or-id>` before relying on a stored workflow.

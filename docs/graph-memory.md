@@ -46,6 +46,10 @@ SQLite file beside the search index that Git sync and bundles never carry:
 - `graph_nodes` — memory, tag, scope, type, source, artifact, claim,
   workflow step, workflow run, and concept nodes.
 - `graph_edges` — deterministic and accepted/pending semantic graph edges.
+  Deterministic edges come from memory metadata and tags, workflow
+  `reusable_scripts` and steps, workflow runs, and `manifest.toml`; a
+  `reference` memory tagged `artifact:<path>` links to that artifact's node with
+  a `documents_artifact` edge, as its companion memory (ADR 0010).
 
 Its durable sources stay in `memory.db`, together with:
 

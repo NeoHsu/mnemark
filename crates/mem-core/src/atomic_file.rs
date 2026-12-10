@@ -29,6 +29,11 @@ pub fn atomic_write_private(path: &Path, contents: &[u8]) -> Result<()> {
     atomic_write_inner(path, contents, Some(0o600), false)
 }
 
+/// [`atomic_write_private`] for a file that its owner may also execute.
+pub fn atomic_write_private_executable(path: &Path, contents: &[u8]) -> Result<()> {
+    atomic_write_inner(path, contents, Some(0o700), false)
+}
+
 fn atomic_write_inner(
     path: &Path,
     contents: &[u8],

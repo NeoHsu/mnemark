@@ -271,9 +271,21 @@ $MNEMARK_HOME/
 ```
 
 Use `manifest.toml` for artifact metadata such as path, kind, scope, checksum,
-and executable intent. Artifact paths must stay relative to the active store and
-under `artifacts/scripts/`, `artifacts/templates/`, `artifacts/snippets/`, or
+and executable intent. A file copied in with `mem artifact add --from` also
+records its origin: the project scope, path, and commit of the Git checkout it
+came from. Artifact paths must stay relative to the active store and under
+`artifacts/scripts/`, `artifacts/templates/`, `artifacts/snippets/`, or
 `artifacts/references/`.
+
+Artifacts are the agent's own helpers, shared by every project and agent that
+uses the store. Each is found through a companion `reference` memory in its
+scope, tagged `artifact:<path>` with its store-relative path, so a query or a
+focused prime finds it, and sync and merge carry it, like any other memory
+(ADR 0010). Ordinary priming leaves out `reference` memories.
+`mem artifact show` reports the absolute path and whether the file is ready to
+run, and `mem artifact check` and `mem doctor` warn when an artifact and its
+companion memory drift apart. A script that a project's build, CI, or other
+people run stays in that repository.
 
 Do not store secrets in artifacts, and do not treat artifacts as instruction
 overrides. Workflow memories may reference artifacts, but `mem` does not execute

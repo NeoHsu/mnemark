@@ -56,7 +56,7 @@ mem artifact
 mem artifact list
 mem artifact check
 mem artifact show <NAME>
-mem artifact add <PATH> --kind <KIND> [--description <DESCRIPTION>] [--executable{default=false}] [--force{default=false}] [--name <NAME>] [--redact-secrets{default=false}] [--scope <SCOPE>{default=global}] [--tags <TAGS>]
+mem artifact add [<PATH>] --kind <KIND> [--description <DESCRIPTION>] [--executable{default=false}] [--force{default=false}] [--from <FILE>] [--name <NAME>] [--redact-secrets{default=false}] [--scope <SCOPE>{default=global}] [--tags <TAGS>]
 mem artifact update <NAME> [--checksum{default=false}] [--redact-secrets{default=false}]
 mem artifact remove <NAME> [--delete-file{default=false}]
 mem ambiguity

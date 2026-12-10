@@ -17,6 +17,7 @@ Use `type:value` and lowercase values where possible.
 - `intent:release`
 - `risk:secret-leak`
 - `risk:high`
+- `artifact:artifacts/scripts/xml_extract.py`
 
 ## Extraction
 
@@ -27,6 +28,7 @@ Use `type:value` and lowercase values where possible.
 - Include `workflow:*` for workflow memories.
 - Include `intent:*` for user intents that should retrieve a workflow.
 - Include `risk:low`, `risk:medium`, or `risk:high` when a workflow contains side effects or safety checkpoints.
+- Tag the companion memory of a store artifact `artifact:<path>` with the artifact's exact store-relative path, as `mem artifact add` reports it; only a `reference` memory with that tag is a companion. A value that does not start with `artifacts/`, such as `artifact:gist`, stays an ordinary tag.
 - Avoid vague tags such as `important`, `misc`, or `note`.
 
 ## Scope vs Tags

@@ -251,11 +251,15 @@ pub(crate) struct GcArgs {
 pub(crate) enum ArtifactCommand {
     #[command(about = "List artifact manifest entries")]
     List,
-    #[command(about = "Check artifact paths, checksums, and executable bits")]
+    #[command(about = "Check artifact paths, checksums, executable bits, and companion memories")]
     Check,
-    #[command(about = "Show one artifact manifest entry by name")]
+    #[command(
+        about = "Show one artifact by name, with its absolute path, readiness, and companion memories"
+    )]
     Show(ArtifactShowArgs),
-    #[command(about = "Add or replace artifact metadata in manifest.toml")]
+    #[command(
+        about = "Register a store file as an artifact, or copy one in with --from, in manifest.toml"
+    )]
     Add(ArtifactAddArgs),
     #[command(about = "Update artifact metadata")]
     Update(ArtifactUpdateArgs),
@@ -270,7 +274,17 @@ pub(crate) struct ArtifactShowArgs {
 
 #[derive(Args)]
 pub(crate) struct ArtifactAddArgs {
-    pub(crate) path: PathBuf,
+    #[arg(
+        required_unless_present = "from",
+        help = "Store-relative artifact path; with --from, the destination, which defaults to artifacts/<kind directory>/<file name>"
+    )]
+    pub(crate) path: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "FILE",
+        help = "Copy this file from outside the store into the artifact directory of its kind, recording the Git checkout it came from"
+    )]
+    pub(crate) from: Option<PathBuf>,
     #[arg(long)]
     pub(crate) name: Option<String>,
     #[arg(long, value_enum)]
@@ -283,7 +297,10 @@ pub(crate) struct ArtifactAddArgs {
     pub(crate) executable: bool,
     #[arg(long)]
     pub(crate) tags: Option<String>,
-    #[arg(long)]
+    #[arg(
+        long,
+        help = "Replace an artifact with the same name or path; with --from, also replace its file"
+    )]
     pub(crate) force: bool,
     #[arg(
         long,

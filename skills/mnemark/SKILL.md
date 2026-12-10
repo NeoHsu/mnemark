@@ -1,6 +1,6 @@
 ---
 name: mnemark
-description: Use mnemark to operate durable agent memory through the local `mem` CLI and its active SQLite + Tantivy store. ALWAYS trigger for explicit `mem` or mnemark commands; durable remember/recall/update/supersede/delete requests such as "remember this", "記住", "幫我存", "查一下之前記住的", or "刪除這段記憶"; store setup, health, migration, audit, import/export, bundles, merge, sync, backup/restore requests such as "匯入記憶庫", "同步記憶庫", or "備份記憶庫"; memory-focused daily/weekly retrospectives; memory-store relationships such as "查看記憶之間的關聯"; and recurring procedures persisted or recalled as workflows, such as "把這個流程存成 runbook" or "找之前的工作流程". Do not use it for generic Git sync, ordinary data import/export, CI workflows, sprint retrospectives, codebase architecture or source-code dependency graphs, or auditing/developing a skill or source package unless the task also requires operating the mnemark store.
+description: Use mnemark to operate durable agent memory through the local `mem` CLI. ALWAYS trigger for explicit `mem` or mnemark commands; durable remember/recall/update/supersede/delete requests such as "remember this", "記住", "幫我存", "查一下之前記住的", or "刪除這段記憶"; store setup, health, migration, audit, import/export, bundles, merge, sync, backup/restore requests such as "匯入記憶庫", "同步記憶庫", or "備份記憶庫"; shared helper scripts such as "把腳本收進記憶庫"; memory-focused daily/weekly retrospectives; memory-store relationships such as "查看記憶之間的關聯"; and recurring procedures persisted or recalled as workflows, such as "把這個流程存成 runbook" or "找之前的工作流程". Do not use it for generic Git sync, ordinary data import/export, CI workflows, sprint retrospectives, codebase architecture or source-code dependency graphs, or auditing/developing a skill or source package unless the task also requires operating the mnemark store.
 compatibility: Requires mem CLI 0.12.0 exactly
 ---
 
@@ -141,16 +141,20 @@ memory scopes in the shared runtime store.
 Read `references/memory-quality.md` before writing content and
 `references/tag-rules.md` before choosing tags. Incidental learnings discovered
 inside another task remain candidates until the work succeeds, then are saved
-together at completion. This does not defer an explicit remember, import,
-migration, merge, or setup request. Correct a memory immediately when current
-evidence proves it wrong.
+together at completion, as is a helper worth sharing (see Artifacts and
+Bundles). This does not defer an explicit remember, import, migration, merge,
+or setup request. Correct a memory immediately when current evidence proves it
+wrong.
 
 For each memory write:
 
 1. Decide whether it will change future behavior.
 2. Search for an existing record with a guarded query; prefer update or
    supersede over duplication.
-3. Choose `type`, `scope`, and stable typed tags.
+3. Choose `type`, `scope`, and stable typed tags. Prime loads `user`,
+   `feedback`, `preference`, `project`, and `workflow` memories; `reference`,
+   the default type, appears only in a query or a focused prime, so keep it
+   for facts looked up on demand.
 4. Write Trigger / Action / Why content and run `mem save`.
 5. On `duplicate_found` or `similar_found`, choose update, supersede, or skip;
    use `--force` only for an intentional, trust-permitted overwrite.
@@ -221,15 +225,23 @@ clearer context. Sync only if a correction changed the store.
 
 ## Artifacts and Bundles
 
-Repository scripts own project-specific executable logic. Files under the
-active store's `artifacts/` tree own portable cross-project helpers. Before
-editing those files, use the `root` from `mem config show`; `mem artifact add`
-registers an existing store-relative file and does not copy an external file.
-Inspection and validation never execute artifact scripts.
+Files under the active store's `artifacts/` tree are the agent's own helpers,
+shared by every project and agent that uses the store; scripts that a
+project's build, CI, or other people run stay in that repository. Each artifact
+has a companion `reference` memory tagged `artifact:<path>`, which a query or a
+focused prime finds. Before writing a nontrivial helper, query for an existing
+one; `mem artifact show <name>` gives its absolute path and whether it is ready
+to run. Inspection and validation never execute artifact scripts.
 
-Ask before moving helper ownership between a repository and the store. Use
-`references/workflow-rules.md` for ownership and path rules, and
-`references/cli-guide.md` for high-risk artifact and bundle behavior. Bundle
+At completion, together with the memory candidates, ask the user whether to
+capture each helper the task produced that other projects would use, and
+capture one only on a yes. After the store preflight, `mem artifact add --from <file>`
+copies it into the store and returns a companion skeleton: replace its
+placeholders and save it with `mem save`. Load `references/workflow-rules.md`
+for the capture, ownership, and path rules, and `references/cli-guide.md` for
+high-risk artifact and bundle behavior.
+
+Ask before moving helper ownership between a repository and the store. Bundle
 export uses an online SQLite snapshot, but the archive remains plaintext and
 its hash manifest does not authenticate the bundle publisher.
 
